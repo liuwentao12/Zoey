@@ -2,6 +2,8 @@
 #include "ui/mainwindow.h"
 
 #include <QLabel>
+#include <QStackedWidget>
+#include <QDir>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -14,6 +16,39 @@ class MainWindowTest : public QObject
     Q_OBJECT
 
 private slots:
+    void navigateAndReset()
+    {
+        zoey::AppController controller;
+        controller.setStatus("模型已就绪");
+        zoey::MainWindow window(controller);
+        window.show();
+        const auto capture = [&](const QString &name) {
+            QApplication::processEvents();
+            const QString dir = qEnvironmentVariable("ZOEY_PREVIEW");
+            if (!dir.isEmpty()) QVERIFY(window.grab().save(dir+"/"+name+".png"));
+        };
+        capture("home");
+        auto *pages = window.findChild<QStackedWidget *>();
+        auto *monitor = window.findChild<QPushButton *>("gatewayButton");
+        auto *analysis = window.findChild<QPushButton *>("analysisButton");
+        auto *clear = window.findChild<QPushButton *>("newConversationButton");
+        QVERIFY(pages && monitor && analysis && clear);
+        monitor->click();
+        QCOMPARE(pages->currentIndex(),1);
+        capture("gateway");
+        analysis->click();
+        QCOMPARE(pages->currentIndex(),0);
+        QVERIFY(!clear->isEnabled());
+        controller.handleReply("这是一次本机采样。可以在模型推理时再次采样，对比内存使用率和系统负载。");
+        QVERIFY(window.findChild<QPushButton *>("copyButton"));
+        capture("chat");
+        clear->click();
+        QVERIFY(!window.findChild<QPushButton *>("copyButton"));
+        window.resize(800,540);
+        capture("compact");
+        QVERIFY(window.width()<=800 && window.height()<=540);
+    }
+
     void analysisUsesSnapshotAndPreservesDraft()
     {
         zoey::AppController controller;
