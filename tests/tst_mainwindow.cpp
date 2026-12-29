@@ -70,7 +70,7 @@ private slots:
         auto *input = window.findChild<QLineEdit *>("inputEdit");
         auto *send = window.findChild<QPushButton *>("sendButton");
         QVERIFY(tabs && input && send);
-        QCOMPARE(tabs->count(), 3);
+        QCOMPARE(tabs->count(), 4);
         auto *first = tabs->widget(0)->findChild<QPushButton *>("deviceOn");
         auto *second = tabs->widget(1)->findChild<QPushButton *>("deviceOn");
         auto *secondOff = tabs->widget(1)->findChild<QPushButton *>("deviceOff");

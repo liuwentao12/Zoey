@@ -1,0 +1,74 @@
+#include "devices/automation.h"
+#include <QtTest>
+
+using namespace zoey;
+
+class RuleTest : public QObject {
+    Q_OBJECT
+    QTemporaryDir folder;
+private slots:
+    void initTestCase() {
+        QVERIFY(folder.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,folder.path());
+        QCoreApplication::setOrganizationName("Tests");
+    }
+    void guards() {
+        Rule daily{QTime(9,1),{},true,"a",true,true,{}};
+        QDateTime now(QDate(2027,2,1),QTime(9,1,21));
+        QVERIFY(daily.due(now));
+        QVERIFY(!daily.due(now.addSecs(60)));
+        daily.lastRun=now.date();
+        QVERIFY(!daily.due(now));
+        QVERIFY(daily.due(now.addDays(1)));
+        QVERIFY(!canEnable({daily},daily));
+        Rule ab{QTime(),"a",true,"b",false,true,{}};
+        Rule bc{QTime(),"b",false,"c",true,true,{}};
+        Rule ca{QTime(),"c",true,"a",true,true,{}};
+        QVERIFY(canEnable({ab},bc));
+        QVERIFY(!canEnable({ab,bc},ca));
+        QVERIFY(!ab.valid({"a"}));
+        ab.target="a";
+        QVERIFY(!ab.valid({"a"}));
+    }
+    void linked() {
+        Device a(QByteArray("alpha")), b(QByteArray("beta"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.available() && b.available(),10000);
+        QVERIFY(!a.powered() && !b.powered());
+        QStringList events;
+        auto report = [&](const QString &s){events.append(s);};
+        const QList<Device *> nodes{&a,&b};
+        const QDateTime now(QDate(2090,10,10),QTime::currentTime().addSecs(3600));
+        {
+            Automation engine(nodes,"test",report,this);
+            QVERIFY(engine.add({QTime(),"alpha",true,"beta",true,false,{}}));
+            QVERIFY(!engine.items().first().enabled);
+            QVERIFY(engine.toggle(0));
+            QVERIFY(engine.add({now.time(),"alpha",true,"beta",false,false,{}}));
+            QVERIFY(engine.toggle(1));
+            QVERIFY(engine.add({QTime(),"beta",true,"alpha",true,false,{}}));
+            QVERIFY(!engine.toggle(2));
+            engine.remove(2);
+            engine.tick(now);
+            QVERIFY(events.last().contains("条件未满足"));
+            QSignalSpy receipts(&b,&Device::result);
+            a.request(true);
+            QTRY_VERIFY_WITH_TIMEOUT(b.powered() && b.available(),7000);
+            QCOMPARE(receipts.count(),1);
+            QVERIFY(receipts.first().first().toBool());
+            QVERIFY(events.last().contains("确认"));
+        }
+        Automation restored(nodes,"test",report,this);
+        QCOMPARE(restored.items().size(),2);
+        QVERIFY(restored.items().first().enabled);
+        const auto before = events.size();
+        restored.tick(now);
+        QCOMPARE(events.size(),before);
+        restored.tick(now.addDays(1));
+        QTRY_VERIFY_WITH_TIMEOUT(!b.powered() && b.available(),7000);
+        QVERIFY(restored.toggle(0));
+        QVERIFY(!restored.items().first().enabled);
+    }
+};
+QTEST_GUILESS_MAIN(RuleTest)
+#include "tst_automation.moc"
