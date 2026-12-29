@@ -132,6 +132,7 @@ private:
         }
     }
     void save() {
+        if (key.isEmpty()) return;
         QVariantList rows;
         for (const auto &r : rules) rows.append(QVariantMap{
             {"kind",r.scheduled()?"daily":"edge"},{"time",r.time},{"source",r.source},
@@ -143,6 +144,7 @@ private:
         if (settings.status()!=QSettings::NoError) report("规则存储失败，请检查配置目录");
     }
     void restore() {
+        if (key.isEmpty()) return;
         const auto rows=QSettings().value(key).toList();
         for (const auto &row : rows) {
             if (rules.size()>=64) break;

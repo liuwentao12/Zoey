@@ -17,6 +17,7 @@
 #include "ai/modelconfig.h"
 #include "modelpanel.h"
 #include "rulespage.h"
+#include "showcase.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -145,16 +146,34 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     auto *monitor = button("  网关监控","gatewayButton",Icon::Monitor);
     auto *history = button("  历史会话","historyButton",Icon::History);
     auto *devices = button("  设备中心","deviceButton",Icon::Pulse);
+    const bool showcase = qEnvironmentVariableIsSet("ZOEY_SHOWCASE") &&
+        qEnvironmentVariableIsSet("ZOEY_SIMULATED") && qgetenv("ZOEY_MQTT_HOST")=="127.0.0.1" &&
+        qgetenv("ZOEY_DEVICE_IDS")=="alpha,beta";
+    auto *live = button("  联动演示","showcaseButton",Icon::Pulse);
     auto *group = new QButtonGroup(this);
+    if (showcase) {
+        live->setCheckable(true);
+        group->addButton(live);
+        side->addWidget(live);
+    } else {
+        live->setParent(rail);
+        live->hide();
+    }
     for (auto *b : {chatNav,devices,monitor,history}) {
         b->setCheckable(true);
         group->addButton(b);
         side->addWidget(b);
     }
     chatNav->setChecked(true);
-    auto *models = new QPushButton("模型管理");
-    if (service) side->addWidget(models);
-    else delete models;
+    auto *models = button("  模型管理","modelButton",Icon::Monitor);
+    if (service) {
+        models->setCheckable(true);
+        group->addButton(models);
+        side->addWidget(models);
+    } else {
+        models->setParent(rail);
+        models->hide();
+    }
     side->addStretch();
     side->addWidget(label("本机概览   /   LIVE"));
     const std::array<Metric,4> metrics{{
@@ -196,6 +215,8 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         root->setStyleSheet(ui::style(dark));
         toggle->setText(dark ? "浅色模式" : "深色模式");
         const QColor ink(dark ? "#a7e6d6" : "#24544e");
+        live->setIcon(ui::icon(Icon::Pulse,ink));
+        models->setIcon(ui::icon(Icon::Monitor,ink));
         chatNav->setIcon(ui::icon(Icon::Chat,ink));
         monitor->setIcon(ui::icon(Icon::Monitor,ink));
         devices->setIcon(ui::icon(Icon::Pulse,ink));
@@ -303,8 +324,16 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         refresh();
     }
     devicePage->addTab(ui::directoryView(ids), "设备目录");
-    devicePage->addTab(ui::rulesPage(nodes),"自动化");
+    devicePage->addTab(ui::rulesPage(nodes,showcase),"自动化");
     pages->addWidget(devicePage);
+    if (showcase) {
+        auto *demo = ui::showcasePage(nodes.first(),nodes.last(),[=] {
+            devices->click();
+            devicePage->setCurrentIndex(devicePage->count()-1);
+        });
+        pages->addWidget(demo);
+        connect(live,&QPushButton::clicked,this,[=]{ pages->setCurrentWidget(demo); });
+    }
     if (service) {
         auto *panel = ui::modelPanel(service,selector);
         pages->addWidget(panel);
@@ -531,6 +560,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     updateHint();
     applyTheme(QSettings().value("ui/dark",false).toBool());
     sync();
-    showChat();
+    if (showcase) live->click();
+    else showChat();
 }
 } // namespace zoey

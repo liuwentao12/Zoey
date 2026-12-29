@@ -13,6 +13,7 @@
 #include <QTabWidget>
 #include <QTableWidget>
 #include "devices/device.h"
+#include "ai/modelservice.h"
 #include <QDir>
 #include <QLineEdit>
 #include <QPushButton>
@@ -27,6 +28,33 @@ class MainWindowTest : public QObject
     QTemporaryDir settingsDir;
 
 private slots:
+    void showcase()
+    {
+        if (!qEnvironmentVariableIsSet("ZOEY_SHOWCASE")) QSKIP("requires isolated demo");
+        zoey::AppController controller;
+        controller.setStatus("演示模式 · 模型未加载");
+        zoey::ModelService service(zoey::ModelConfig{});
+        zoey::MainWindow window(controller,nullptr,&service);
+        window.show();
+        auto *go=window.findChild<QPushButton *>("demoAction");
+        auto *result=window.findChild<QLabel *>("demoSummary");
+        auto *nav=window.findChild<QPushButton *>("showcaseButton");
+        QVERIFY(go && result && nav && nav->isChecked());
+        const auto nodes=window.findChildren<zoey::Device *>();
+        QCOMPARE(nodes.size(),2);
+        QTRY_VERIFY_WITH_TIMEOUT(go->isVisible() && go->isEnabled(),10000);
+        for (const bool on : {true,false}) {
+            go->click();
+            QTRY_VERIFY_WITH_TIMEOUT(result->text().contains("联动完成"),7000);
+            for (auto *node : nodes) QCOMPARE(node->powered(),on);
+            if (on && qEnvironmentVariableIsSet("ZOEY_PREVIEW")) {
+                QTest::qWait(350);
+                const auto path=qEnvironmentVariable("ZOEY_PREVIEW")+"/showcase.png";
+                QVERIFY(window.grab().save(path));
+            }
+        }
+    }
+
     void discovery()
     {
         if (!qEnvironmentVariableIsSet("ZOEY_DISCOVERY_TEST")) QSKIP("requires virtual devices");
