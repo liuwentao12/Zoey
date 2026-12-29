@@ -1,3 +1,5 @@
+add_test(NAME demo_dependencies COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tst_demo_dependencies.sh)
+
 add_executable(tst_appcontroller tst_appcontroller.cpp)
 target_link_libraries(tst_appcontroller PRIVATE zoey_core Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME appcontroller COMMAND tst_appcontroller)
