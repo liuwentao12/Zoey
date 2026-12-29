@@ -18,7 +18,7 @@ printf 'listener %s 127.0.0.1\nallow_anonymous true\n' "$ZOEY_MQTT_PORT" > "$dir
 broker=$!
 sleep 0.4
 kill -0 "$broker" || { cat "$dir/broker.log"; exit 1; }
-/usr/bin/python3 tools/lamp.py &
+/usr/bin/python3 tools/device.py &
 node=$!
 sleep 0.4
 kill -0 "$node"

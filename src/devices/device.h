@@ -3,10 +3,12 @@
 #include <QTimer>
 
 namespace zoey {
-class Lamp : public QObject {
+class Device : public QObject {
     Q_OBJECT
 public:
-    explicit Lamp(QObject *parent=nullptr);
+    explicit Device(QObject *parent=nullptr);
+    static bool validId(const QByteArray &id);
+    QByteArray id() const { return deviceId; }
     bool available() const { return live.isActive() && !deadline.isActive(); }
     bool online() const { return live.isActive(); }
     bool powered() const { return on; }
@@ -20,6 +22,8 @@ private:
     void finish(bool success,const QString &detail);
     bool broker=false, on=false, wanted=false;
     QTimer live, deadline;
+    const QByteArray deviceId;
+    const QByteArray root;
     QByteArray pending;
     Transport transport;
 };

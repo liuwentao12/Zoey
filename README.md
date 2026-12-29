@@ -2,18 +2,13 @@
 
 **Experimental, early-stage | C++17 · Qt · ARM Linux · llama.cpp**
 
-Zoey is a desktop application for exploring **on-device AI** on ARM Linux boards such as the ROCK 5 ITX (RK3588). It connects a Qt interface to a locally managed llama.cpp inference server. It supports one MQTT lamp with a virtual node or ESP32-C3 firmware.
-
-## MQTT 台灯演示
-
-[安装依赖、启动模拟器、接入 ESP32-C3、复现测试](docs/lamp.md)
-
-安装依赖后，运行 `bash tools/virtual.sh`，进入设备中心。常用开关口令走本地设备通道，模型建议需确认。当前支持单台灯。
+Zoey is a desktop application for exploring **on-device AI** on ARM Linux boards such as the ROCK 5 ITX (RK3588). It connects a Qt interface to a locally managed llama.cpp inference server. The Device Center uses MQTT to monitor device status, send commands, and display acknowledgements.
 
 ## What works today
 
-- Live Linux host telemetry and on-demand local AI analysis of timestamped snapshots
+- MQTT device management for a single node, with user confirmation before sending model-suggested commands
 
+- Live Linux host telemetry and on-demand local AI analysis of timestamped snapshots
 - Qt desktop interface and asynchronous, multi-turn HTTP chat with a local model
 - `ModelService` process management for starting, monitoring, and stopping `llama-server`
 - CMake Debug/Release build presets, module architecture documentation, and a test scaffold
@@ -29,7 +24,7 @@ Model lifecycle  ModelService → llama-server
 Service status   ModelService → AppController → MainWindow
 Inference        llama-server → local GGUF model
 
-Lamp control     Qt → Lamp → libmosquitto → Broker → virtual lamp / ESP32-C3
+Device control   Qt → Device Center → libmosquitto → MQTT broker → Device
 ```
 
 ## Build and explore
@@ -62,7 +57,13 @@ No open-source license has yet been selected for the repository. Public visibili
 
 Zoey 是一个运行在 ROCK 5 ITX 上的本地 AI + IoT 边缘智能中枢，基于 Qt/C++ 开发。
 
-项目目标是将本地大模型、MQTT 设备通信和自动化控制整合到统一应用中，使 ESP32、Zephyr 设备及其他 IoT 节点能够接入 Zoey，并由 AI 获取设备状态、理解用户指令并执行相应操作。
+Zoey 将本地 AI 对话、网关监控和设备管理集成在同一个桌面应用中。
+
+## 设备管理
+
+当前版本支持单个具备开关能力的 MQTT 节点。通过 `ZOEY_DEVICE_ID` 指定节点，默认为 `node-01`。在「设备中心」可以查看设备状态、发送控制指令并核对设备回执。预设口令可直接走本地控制通道。由模型建议的操作需要用户确认后才会发送。
+
+按[设备管理演示指南](docs/devices.md)安装依赖后，在仓库根目录运行 `bash tools/virtual.sh`，即可使用虚拟节点验证控制流程。
 
 ## Architecture
 
@@ -92,9 +93,8 @@ MainWindow → AppController → AiClient → llama-server
              │             │
         Qwen3-4B       Mosquitto
                            │
-                ┌──────────┼──────────┐
-                ▼          ▼          ▼
-             ESP32     Sentinel    Other Nodes
+                           ▼
+                      IoT Devices
 ```
 
 ## Zoey 桌面助手
@@ -147,15 +147,14 @@ Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev、pkg-config、l
 - [x] Qt 自动启动 / 管理 AI 服务
 - [x] Qt AI 对话界面
 - [ ] Mosquitto Broker
-- [x] 单台灯 MQTT 通信与回执
-- [ ] Device Manager
-- [ ] Zephyr-Sentinel 接入
+- [x] 单设备管理（MQTT 状态上报、指令下发与回执）
+- [ ] 多设备发现与管理
 - [ ] AI Tool Calling
 - [ ] RK3588 NPU 推理
 
 ## Tech Stack
 
-`C++` · `Qt` · `Linux` · `MQTT` · `Mosquitto` · `llama.cpp` · `Qwen3` · `RK3588` · `Zephyr`
+`C++` · `Qt` · `Linux` · `MQTT` · `Mosquitto` · `llama.cpp` · `Qwen3` · `RK3588`
 
 ## Goal
 
@@ -187,7 +186,7 @@ Zoey/
 │   ├── ui/                 # 窗口与用户交互
 │   ├── core/               # 应用状态与业务协调
 │   ├── ai/                 # 模型参数、进程管理与 HTTP 对话客户端
-│   ├── devices/            # 台灯状态管理
+│   ├── devices/            # 设备状态管理
 │   └── mqtt/               # MQTT 传输
 ├── config/                 # 共享配置示例
 ├── tests/                  # 核心与界面测试
@@ -195,7 +194,9 @@ Zoey/
 └── build/                  # 编译产物（不提交）
 ```
 
-当前仓库已实现 Qt 对话界面、`AppController` 协调、llama-server 自动启动和异步多轮 HTTP 对话。Core 保存成功的 user/assistant 问答，每次请求携带保留的历史和本次输入；失败请求不加入历史。“新对话”清空模型上下文和界面记录，生成期间不可清空。设备与 MQTT 目录已实现台灯控制；`startListening()` 保留为原型演示入口，尚未实现录音。
+当前仓库已实现 Qt 对话界面、`AppController` 协调、llama-server 自动启动和异步多轮 HTTP 对话。Core 保存成功的 user/assistant 问答，每次请求携带保留的历史和本次输入；失败请求不加入历史。“新对话”清空模型上下文和界面记录，生成期间不可清空。
+
+`startListening()` 保留为原型演示入口，尚未实现录音。
 
 历史默认最多保留 8 个完整轮次，消息内容默认采用 4096 个 UTF-8 字节预算；空间不足时按最旧轮次裁剪，单条输入过长则提示缩短并保留输入框内容。字节预算不是精确的 token 计数，实际容量仍由模型服务判定；详见 [配置说明](config/README.md)。默认关闭历史保存。开启后，后续成功问答以明文存储在本机 QSettings 中，每个会话最多 50 轮，保留最新 30 个会话。关闭保存不会删除已有记录，可以在历史页单独删除。历史展示与发送给模型的上下文分别管理。
 
@@ -203,7 +204,7 @@ Zoey/
 
 ## 构建与运行
 
-依赖 CMake 3.21+、C++17 编译器和 Qt 5/6 Core、Widgets、Network；Debug 测试额外需要 Qt Test。以下命令供手动构建时在项目根目录执行：
+依赖 pkg-config、libmosquitto-dev、CMake 3.21+、C++17 编译器和 Qt 5/6 Core、Widgets、Network；Debug 测试额外需要 Qt Test。以下命令供手动构建时在项目根目录执行：
 
 ```bash
 cmake --preset debug

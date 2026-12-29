@@ -1,12 +1,15 @@
-"""One virtual lamp. Run with the system Python and python3-paho-mqtt."""
+"""One virtual device. Run with the system Python and python3-paho-mqtt."""
 import os
 import re
 import time
 import threading
 import paho.mqtt.client as mqtt
 
-ROOT = "zoey/v1/lamp/"
-client = mqtt.Client(client_id="zoey-virtual-lamp")
+device_id = os.getenv("ZOEY_DEVICE_ID", "node-01")
+if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", device_id):
+    raise SystemExit("Invalid ZOEY_DEVICE_ID")
+ROOT = f"zoey/v1/{device_id}/"
+client = mqtt.Client(client_id=f"zoey-virtual-{device_id}")
 if os.getenv("ZOEY_MQTT_USER"):
     client.username_pw_set(os.environ["ZOEY_MQTT_USER"], os.getenv("ZOEY_MQTT_PASSWORD"))
 client.will_set(ROOT+"state", "OFFLINE", 1)
@@ -29,7 +32,7 @@ def command(c, userdata, message):
             c.publish(ROOT+"ack", b"0"*32+b":ON")
             return
         value = message.payload[33:]
-        print("Virtual LED", value.decode(), flush=True)
+        print("Virtual device", value.decode(), flush=True)
         c.publish(ROOT+"state", value)
         c.publish(ROOT+"ack", message.payload, qos=1)
 

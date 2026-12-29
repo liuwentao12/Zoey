@@ -19,7 +19,7 @@ install(TARGETS Zoey RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MOSQUITTO REQUIRED IMPORTED_TARGET libmosquitto)
-add_library(zoey_devices STATIC devices/lamp.cpp devices/lamp.h mqtt/transport.cpp mqtt/transport.h)
+add_library(zoey_devices STATIC devices/device.cpp devices/device.h mqtt/transport.cpp mqtt/transport.h)
 target_include_directories(zoey_devices PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(zoey_devices PUBLIC Qt${QT_VERSION_MAJOR}::Core PRIVATE PkgConfig::MOSQUITTO)
 target_link_libraries(Zoey PRIVATE zoey_devices)
