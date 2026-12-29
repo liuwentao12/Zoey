@@ -28,7 +28,11 @@ int main(int argc, char *argv[])
                      config.contextSize - config.maxTokens - chatTemplateReserveTokens))
     };
     zoey::AppController controller(conversationLimits);
-    zoey::MainWindow window(controller);
+    zoey::MainWindow window(controller, nullptr, &modelService);
+    QObject::connect(&modelService,&zoey::ModelService::activated,&controller,[&] {
+        const auto &p = config.runtime->profile;
+        controller.setInputBudget(qMin(config.maxConversationBytes,p.context-p.tokens-chatTemplateReserveTokens));
+    });
 
     // 栈对象按声明的逆序销毁：窗口先于控制器，所有模块先于 QApplication。
     // 窗口引用控制器但不拥有它；Qt 在对象销毁时自动断开相关信号连接。

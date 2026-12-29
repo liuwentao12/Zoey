@@ -15,6 +15,7 @@
 #include "core/appcontroller.h"
 #include "core/telemetry.h"
 #include "ai/modelconfig.h"
+#include "modelpanel.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -106,7 +107,7 @@ void addMessage(QVBoxLayout *list, const QString &text, const QString &role)
 }
 } // namespace
 
-MainWindow::MainWindow(AppController &controller, QWidget *parent)
+MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService *service)
     : QMainWindow(parent)
 {
     setWindowTitle("Zoey · 端侧 AI 助手");
@@ -150,6 +151,9 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
         side->addWidget(b);
     }
     chatNav->setChecked(true);
+    auto *models = new QPushButton("模型管理");
+    if (service) side->addWidget(models);
+    else delete models;
     side->addStretch();
     side->addWidget(label("本机概览   /   LIVE"));
     const std::array<Metric,4> metrics{{
@@ -168,7 +172,16 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     main->setContentsMargins(24,14,24,12);
     auto *top = new QHBoxLayout;
     const auto model = ModelConfig{}.modelId.section('/',-1).section("-GGUF",0,0);
-    top->addWidget(label(model,"heading"));
+    auto *selector = new QComboBox;
+    if (service) {
+        selector->setMaximumWidth(245);
+        selector->setMinimumContentsLength(14);
+        selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        top->addWidget(selector);
+    } else {
+        delete selector;
+        top->addWidget(label(model,"heading"));
+    }
     top->addWidget(label("  /  本地推理"));
     top->addStretch();
     auto *status = label({},"statusLabel");
@@ -281,7 +294,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
         auto *node = new Device(id, this);
         nodes.append(node);
         const auto name = QString::fromLatin1(id);
-        const int index = devicePage->addTab(ui::deviceView(node), name);
+        const int index = devicePage->addTab(ui::deviceView(node,service ? service->config() : ModelConfig{}), name);
         const auto refresh = [=] {
             devicePage->setTabText(index, name + (node->online() ? " · 在线" : " · 离线"));
         };
@@ -290,6 +303,11 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     }
     devicePage->addTab(ui::directoryView(ids), "设备目录");
     pages->addWidget(devicePage);
+    if (service) {
+        auto *panel = ui::modelPanel(service,selector);
+        pages->addWidget(panel);
+        connect(models,&QPushButton::clicked,this,[=]{ pages->setCurrentWidget(panel); });
+    }
     connect(devices,&QPushButton::clicked,this,[=] { pages->setCurrentWidget(devicePage); });
     auto *libraryLayout = new QVBoxLayout(library);
     libraryLayout->setSpacing(12);

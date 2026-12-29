@@ -39,6 +39,12 @@ void AiClient::requestTool(const QString &instruction, const QString &prompt, co
 
 void AiClient::post(const QJsonObject &body, bool tools)
 {
+    auto &rt = *m_config.runtime;
+    if (rt.managed && (!rt.ready || (tools && !rt.profile.tools))) {
+        emit errorOccurred(rt.ready ? "当前模型未启用工具" : "模型尚未就绪");
+        return;
+    }
+    ++rt.requests;
     QNetworkRequest request{m_config.endpoint(QStringLiteral("/v1/chat/completions"))};
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setTransferTimeout(m_config.requestTimeoutMs);
@@ -49,6 +55,7 @@ void AiClient::post(const QJsonObject &body, bool tools)
 
     // this 作为回调 context：客户端销毁后不会再执行该回调。
     connect(reply, &QNetworkReply::finished, this, [this, reply, tools]() {
+        --m_config.runtime->requests;
         handleFinishedReply(reply, tools);
     });
 }
@@ -65,14 +72,16 @@ QJsonObject AiClient::createRequestBody(const ChatMessages &messages) const
     }
 
     QJsonObject body;
-    body["model"] = m_config.modelId;
+    const auto &rt = *m_config.runtime;
+    body["model"] = rt.managed ? rt.id : m_config.modelId;
+    if (rt.managed) body["temperature"] = rt.profile.temperature;
     body["messages"] = jsonMessages;
     body["stream"] = false;
-    body["max_tokens"] = m_config.maxTokens;
+    body["max_tokens"] = rt.managed ? rt.profile.tokens : m_config.maxTokens;
 
     // 通过 llama-server 的模板参数请求关闭 Qwen thinking，保持当前回复方式。
     QJsonObject templateOptions;
-    templateOptions["enable_thinking"] = false;
+    templateOptions["enable_thinking"] = rt.managed && rt.profile.thinking;
     body["chat_template_kwargs"] = templateOptions;
     return body;
 }
