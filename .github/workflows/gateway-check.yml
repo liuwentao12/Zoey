@@ -23,3 +23,23 @@ jobs:
           name: zoey-ui
           path: /tmp/previews/*.png
           retention-days: 7
+  debian12-arm64:
+    runs-on: ubuntu-24.04-arm
+    container: debian:12
+    timeout-minutes: 15
+    steps:
+      - name: Verify target environment
+        run: |
+          test "$(dpkg --print-architecture)" = arm64
+          . /etc/os-release
+          test "$ID" = debian && test "$VERSION_ID" = 12
+      - name: Install Debian build and test dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git build-essential cmake pkg-config qtbase5-dev libqt5sql5-sqlite fonts-noto-cjk libmosquitto-dev mosquitto python3-paho-mqtt
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: ZOEY_INTEGRATION=1 cmake --preset debug
+      - run: cmake --build --preset debug --parallel 2
+      - run: ctest --preset debug
