@@ -21,5 +21,3 @@ jobs:
           name: zoey-ui
           path: /tmp/previews/*.png
           retention-days: 7
-      - if: always()
-        run: echo DARKPNG && base64 /tmp/previews/dark.png && echo ENDDARK
