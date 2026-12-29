@@ -46,3 +46,7 @@ if(DEFINED ENV{ZOEY_INTEGRATION})
     add_test(NAME tool_roundtrip COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_tools> integration)
     set_tests_properties(tool_roundtrip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ZOEY_DEVICE_ID=alpha;ZOEY_DEVICE_IDS=alpha" TIMEOUT 45)
 endif()
+
+add_executable(tst_models tst_models.cpp)
+target_link_libraries(tst_models PRIVATE zoey_ai Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME models COMMAND tst_models)

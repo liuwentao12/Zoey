@@ -24,6 +24,7 @@ public:
     explicit AppController(const ConversationLimits &limits, QObject *parent = nullptr);
     QString status() const;
     bool isBusy() const;
+    void setInputBudget(int bytes) { m_limits.maxInputBytes = qMax(0,bytes); }
     void restoreConversation(const ChatMessages &messages);
 
 public slots:
@@ -50,7 +51,7 @@ private:
     void setBusy(bool busy);
     void trimHistory();
 
-    const ConversationLimits m_limits;
+    ConversationLimits m_limits;
     ChatMessages m_history;
     QString m_pendingMessage; // 只有收到成功回复，才与回复一起加入历史。
     // 服务状态与对话忙碌状态独立：生成结束后 UI 恢复显示最新服务状态。
