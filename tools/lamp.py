@@ -1,0 +1,49 @@
+"""One virtual lamp. Run with the system Python and python3-paho-mqtt."""
+import os
+import re
+import time
+import threading
+import paho.mqtt.client as mqtt
+
+ROOT = "zoey/v1/lamp/"
+client = mqtt.Client(client_id="zoey-virtual-lamp")
+if os.getenv("ZOEY_MQTT_USER"):
+    client.username_pw_set(os.environ["ZOEY_MQTT_USER"], os.getenv("ZOEY_MQTT_PASSWORD"))
+client.will_set(ROOT+"state", "OFFLINE", 1)
+value = b"OFF"
+lock = threading.Lock()
+
+
+def connected(c, userdata, flags, rc):
+    if rc == 0:
+        c.subscribe(ROOT+"set", qos=1)
+        c.publish(ROOT+"state", value)
+
+
+def command(c, userdata, message):
+    global value
+    if message.retain or not re.fullmatch(rb"[a-f0-9]{32}:(ON|OFF)", message.payload):
+        return
+    with lock:
+        if os.getenv("ZOEY_FAULT_TEST") and value == b"ON" and message.payload.endswith(b":ON"):
+            c.publish(ROOT+"ack", b"0"*32+b":ON")
+            return
+        value = message.payload[33:]
+        print("Virtual LED", value.decode(), flush=True)
+        c.publish(ROOT+"state", value)
+        c.publish(ROOT+"ack", message.payload, qos=1)
+
+
+client.on_connect = connected
+client.on_message = command
+client.connect_async(os.getenv("ZOEY_MQTT_HOST","127.0.0.1"), int(os.getenv("ZOEY_MQTT_PORT","1883")))
+client.loop_start()
+try:
+    while True:
+        time.sleep(2)
+        with lock:
+            if client.is_connected():
+                client.publish(ROOT+"state", value)
+finally:
+    client.disconnect()
+    client.loop_stop()

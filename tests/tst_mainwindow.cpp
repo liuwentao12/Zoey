@@ -24,6 +24,38 @@ class MainWindowTest : public QObject
     QTemporaryDir settingsDir;
 
 private slots:
+    void lampChat()
+    {
+        if (!qEnvironmentVariableIsSet("ZOEY_UI_LAMP_TEST")) QSKIP("requires virtual lamp");
+        zoey::AppController controller;
+        zoey::MainWindow window(controller);
+        window.show();
+        auto *nav=window.findChild<QPushButton *>("deviceButton");
+        auto *on=window.findChild<QPushButton *>("lampOn");
+        auto *off=window.findChild<QPushButton *>("lampOff");
+        auto *input=window.findChild<QLineEdit *>("inputEdit");
+        auto *send=window.findChild<QPushButton *>("sendButton");
+        auto *chat=window.findChild<QPushButton *>("nav");
+        QVERIFY(nav && on && off && input && send && chat);
+        QSignalSpy requests(&controller,&zoey::AppController::messageRequested);
+        nav->click();
+        QTRY_VERIFY_WITH_TIMEOUT(on->isEnabled(),10000);
+        chat->click();
+        input->setText("打开台灯");
+        send->click();
+        QTRY_VERIFY_WITH_TIMEOUT(off->isEnabled(),6000);
+        QVERIFY(!send->property("lampPending").toBool());
+        QCOMPARE(requests.count(),0);
+        nav->click();
+        off->click();
+        QTRY_VERIFY_WITH_TIMEOUT(on->isEnabled(),6000);
+        chat->click();
+        input->setText("不要打开台灯");
+        send->click();
+        QCOMPARE(requests.count(),1);
+        QVERIFY(on->isEnabled());
+    }
+
     void boundedArchive()
     {
         zoey::Archive db(nullptr);

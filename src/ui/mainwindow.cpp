@@ -1,3 +1,4 @@
+#include "lampview.h"
 #include "core/archive.h"
 #include "markdown.h"
 #include <QCheckBox>
@@ -121,8 +122,8 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     rail->setFixedWidth(210);
     shell->addWidget(rail);
     auto *side = new QVBoxLayout(rail);
-    side->setContentsMargins(16,24,16,22);
-    side->setSpacing(7);
+    side->setContentsMargins(16,16,16,14);
+    side->setSpacing(5);
     auto *brand = new QHBoxLayout;
     auto *mark = label({});
     mark->setPixmap(ui::emblem(32));
@@ -138,8 +139,9 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     auto *chatNav = button("  AI 助手","nav",Icon::Chat);
     auto *monitor = button("  网关监控","gatewayButton",Icon::Monitor);
     auto *history = button("  历史会话","historyButton",Icon::History);
+    auto *devices = button("  设备中心","deviceButton",Icon::Pulse);
     auto *group = new QButtonGroup(this);
-    for (auto *b : {chatNav,monitor,history}) {
+    for (auto *b : {chatNav,devices,monitor,history}) {
         b->setCheckable(true);
         group->addButton(b);
         side->addWidget(b);
@@ -179,6 +181,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
         const QColor ink(dark ? "#a7e6d6" : "#24544e");
         chatNav->setIcon(ui::icon(Icon::Chat,ink));
         monitor->setIcon(ui::icon(Icon::Monitor,ink));
+        devices->setIcon(ui::icon(Icon::Pulse,ink));
         history->setIcon(ui::icon(Icon::History,ink));
         for (auto *copy : root->findChildren<QPushButton *>("copyButton"))
             copy->setIcon(ui::icon(Icon::Copy,ink));
@@ -264,6 +267,10 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     auto *archive = new Archive(this);
     auto *library = new QWidget;
     pages->addWidget(library);
+    auto *lamp=new Lamp(this);
+    auto *devicePage=ui::lampView(lamp);
+    pages->addWidget(devicePage);
+    connect(devices,&QPushButton::clicked,this,[=] { pages->setCurrentWidget(devicePage); });
     auto *libraryLayout = new QVBoxLayout(library);
     libraryLayout->setSpacing(12);
     libraryLayout->addWidget(label("历史会话","hero"));
@@ -364,7 +371,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     connect(&controller,&AppController::statusChanged,this,sync);
     connect(input,&QLineEdit::textChanged,this,sync);
     connect(input,&QLineEdit::returnPressed,send,&QPushButton::click);
-    connect(send,&QPushButton::clicked,this,[=,&controller] { controller.sendMessage(input->text()); });
+
     connect(quick,&QPushButton::clicked,analysis,&QPushButton::click);
     connect(analysis,&QPushButton::clicked,this,[=,&controller] {
         showChat();
@@ -380,6 +387,29 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
         space->setVisible(!on);
         scroll->setVisible(on);
     };
+    const QString source=qEnvironmentVariableIsSet("ZOEY_SIMULATED") ? "虚拟台灯 · " : "MQTT · ";
+    connect(send,&QPushButton::clicked,this,[=,&controller] {
+        const auto text=input->text().trimmed();
+        if (text!="打开台灯" && text!="关闭台灯" && text!="台灯状态") {
+            controller.sendMessage(text);
+            return;
+        }
+        active(true);
+        input->clear();
+        addMessage(list,text,"user");
+        if (text=="台灯状态" || !lamp->available()) {
+            addMessage(list,source+lamp->description(),"answer");
+            return;
+        }
+        send->setProperty("lampPending",true);
+        addMessage(list,source+"已请求设备操作","answer");
+        lamp->request(text=="打开台灯");
+    });
+    connect(lamp,&Lamp::result,this,[=](bool ok,const QString &message) {
+        if (!send->property("lampPending").toBool()) return;
+        send->setProperty("lampPending",false);
+        addMessage(list,source+message,ok?"answer":"error");
+    });
     connect(&controller,&AppController::messageAccepted,this,[=](const QString &text) {
         active(true);
         if (input->text().trimmed()==text) input->clear();
@@ -395,6 +425,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     });
     connect(clear,&QPushButton::clicked,&controller,&AppController::newConversation);
     connect(&controller,&AppController::conversationCleared,this,[=] {
+        send->setProperty("lampPending",false);
         while (auto *item=list->takeAt(0)) {
             delete item->widget();
             delete item;
