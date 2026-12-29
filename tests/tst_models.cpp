@@ -39,6 +39,25 @@ private slots:
         other.write("GGUF"+QByteArray(20,'b'));
         QVERIFY(!publish(other,path,24));
     }
+    void recoverAfterCancelledFailedStart() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        zoey::ModelConfig config;
+        config.llamaDirectory = dir.path();
+        zoey::ModelService service(config);
+        // No llama-server exists. Cancel immediately while QProcess is starting.
+        service.select(QString());
+        service.unload();
+        QTRY_VERIFY(!service.isSwitching());
+        QVERIFY(!config.runtime->ready);
+        QCOMPARE(service.pid(), qint64(0));
+
+        // An unload after terminal failure must not be ignored by stale stop state.
+        QSignalSpy status(&service, &zoey::ModelService::statusChanged);
+        service.unload();
+        QCOMPARE(status.count(), 1);
+        QCOMPARE(status.at(0).at(0).toString(), QString("模型已卸载"));
+    }
     void switchModels() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
