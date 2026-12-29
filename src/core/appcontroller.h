@@ -24,6 +24,7 @@ public:
     explicit AppController(const ConversationLimits &limits, QObject *parent = nullptr);
     QString status() const;
     bool isBusy() const;
+    void restoreConversation(const ChatMessages &messages);
 
 public slots:
     // 保留原型入口：只改变演示状态，尚未启动录音。
@@ -39,6 +40,7 @@ signals:
     void statusChanged(const QString &status);
     void messageAccepted(const QString &message);
     void messageRequested(const ChatMessages &messages);
+    void turnCompleted(const QString &question, const QString &answer);
     void replyReceived(const QString &text);
     void errorOccurred(const QString &message);
     void busyChanged(bool busy);

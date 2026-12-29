@@ -108,6 +108,7 @@ void AppController::handleReply(const QString &text)
 
     m_history.append(ChatMessage{ChatMessage::Role::User, m_pendingMessage});
     m_history.append(ChatMessage{ChatMessage::Role::Assistant, text});
+    emit turnCompleted(m_pendingMessage, text);
     trimHistory();
     m_pendingMessage.clear();
 
@@ -136,6 +137,17 @@ void AppController::newConversation()
     m_history.clear();
     m_pendingMessage.clear();
     emit conversationCleared();
+}
+
+void AppController::restoreConversation(const ChatMessages &messages)
+{
+    if (m_busy || messages.size()%2) return;
+    for (int i=0;i<messages.size();i+=2) {
+        if (messages.at(i).role!=ChatMessage::Role::User ||
+            messages.at(i+1).role!=ChatMessage::Role::Assistant) return;
+    }
+    m_history=messages;
+    trimHistory();
 }
 
 void AppController::trimHistory()

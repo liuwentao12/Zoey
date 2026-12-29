@@ -1,0 +1,24 @@
+menu "Zoey lamp"
+config ZOEY_SSID
+    string "Wi-Fi SSID"
+    default ""
+config ZOEY_PASS
+    string "Wi-Fi password"
+    default ""
+config ZOEY_BROKER
+    string "MQTT URI (mqtt://LAN-IP:1883)"
+    default ""
+config ZOEY_USER
+    string "MQTT user"
+    default ""
+config ZOEY_SECRET
+    string "MQTT password"
+    default ""
+config ZOEY_GPIO
+    int "External LED GPIO"
+    range 0 21
+    default 4
+config ZOEY_ACTIVE_LOW
+    bool "Active low"
+    default n
+endmenu

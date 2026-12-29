@@ -1,153 +1,483 @@
+#include "lampview.h"
+#include "core/archive.h"
+#include "markdown.h"
+#include <QCheckBox>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QSettings>
+#include <QVariant>
 #include "mainwindow.h"
+#include "theme.h"
+#include "visuals.h"
 #include "core/appcontroller.h"
-
 #include "core/telemetry.h"
+#include "ai/modelconfig.h"
 
+#include <QApplication>
+#include <QButtonGroup>
+#include <QClipboard>
 #include <QDateTime>
-#include <QTimer>
-#include <QStringList>
-#include <QHBoxLayout>
+#include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPlainTextEdit>
 #include <QPushButton>
-#include <QVBoxLayout>
-#include <QWidget>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QStackedWidget>
+#include <QTimer>
+#include <array>
 
 namespace zoey {
+namespace {
+using ui::Icon;
+QLabel *label(const QString &text, const char *name = "small")
+{
+    auto *l = new QLabel(text);
+    l->setTextFormat(Qt::PlainText);
+    l->setObjectName(name);
+    return l;
+}
+
+QPushButton *button(const QString &text, const char *name, Icon id, bool light=false)
+{
+    auto *b = new QPushButton(ui::icon(id, QColor(light ? "#ffffff" : "#24544e")),text);
+    b->setIconSize(QSize(19,19));
+    b->setObjectName(name);
+    b->setCursor(Qt::PointingHandCursor);
+    return b;
+}
+
+struct Metric {
+    QString name;
+    QString unit;
+    QLabel *brief = label("—","reading");
+    QLabel *value = label("—","value");
+    ui::Trend *trend = new ui::Trend;
+    void update(std::optional<double> v) const
+    {
+        const QString text = v ? QString::number(*v,'f',unit.isEmpty()?2:1)+unit : QStringLiteral("不可用");
+        brief->setText(text);
+        value->setText(text);
+        trend->add(v);
+    }
+};
+
+void addMessage(QVBoxLayout *list, const QString &text, const QString &role)
+{
+    auto *row = new QWidget;
+    auto *line = new QHBoxLayout(row);
+    line->setContentsMargins(0,4,0,4);
+    auto *content = label(text);
+    content->setObjectName(role);
+    content->setWordWrap(true);
+    content->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    content->setMinimumWidth(1);
+    if (role=="user") {
+        line->addStretch();
+        const QFontMetrics font(content->font());
+        int longest=0;
+        for (const auto &part : text.split('\n'))
+            longest=qMax(longest,font.horizontalAdvance(part));
+        content->setFixedWidth(qBound(52,longest+44,410));
+    } else {
+        auto *avatar = label({});
+        avatar->setFixedWidth(30);
+        avatar->setPixmap(ui::emblem(26));
+        line->addWidget(avatar,0,Qt::AlignTop);
+    }
+    line->addWidget(content,role=="user" ? 0 : 1);
+    if (role=="answer") {
+        ui::ReplyDocument doc;
+        content->setTextFormat(Qt::RichText);
+        content->setText(doc.render(text));
+        content->setOpenExternalLinks(false);
+        auto *copy = button({},"copyButton",Icon::Copy);
+        copy->setIcon(ui::icon(Icon::Copy,QColor("#519b8c")));
+        copy->setFixedSize(42,38);
+        copy->setToolTip("复制回复");
+        copy->setAccessibleName("复制回复");
+        QObject::connect(copy,&QPushButton::clicked,row,[text] { QApplication::clipboard()->setText(text); });
+        line->addWidget(copy,0,Qt::AlignTop);
+    }
+    list->addWidget(row);
+}
+} // namespace
 
 MainWindow::MainWindow(AppController &controller, QWidget *parent)
     : QMainWindow(parent)
 {
-    setWindowTitle(QStringLiteral("Zoey · 边缘 AI 网关"));
-    resize(880, 540);
+    setWindowTitle("Zoey · 端侧 AI 助手");
+    setWindowIcon(QIcon(ui::emblem(48)));
+    resize(1080,700);
+    auto *root = new QWidget;
+    root->setObjectName("root");
+    setCentralWidget(root);
 
-    // 控件和安装到窗口的布局由 Qt 父子关系管理，不需要手动 delete。
-    auto *centralWidget = new QWidget(this);
-    auto *layout = new QVBoxLayout(centralWidget);
-    auto *titleLabel = new QLabel(QStringLiteral("Zoey   /   边缘 AI 网关"), centralWidget);
-    titleLabel->setStyleSheet(QStringLiteral("font-size: 20px; font-weight: bold;"));
-    layout->setContentsMargins(18, 16, 18, 16);
-    layout->setSpacing(12);
-    auto *statusLabel = new QLabel(controller.status(), centralWidget);
-    auto *conversationEdit = new QPlainTextEdit(centralWidget);
-    auto *inputEdit = new QLineEdit(centralWidget);
-    auto *sendButton = new QPushButton(QStringLiteral("发送"), centralWidget);
-    auto *newConversationButton = new QPushButton(QStringLiteral("新对话"), centralWidget);
-    auto *inputLayout = new QHBoxLayout;
-    inputLayout->addWidget(inputEdit);
-    inputLayout->addWidget(sendButton);
-    inputLayout->addWidget(newConversationButton);
-    inputEdit->setPlaceholderText(QStringLiteral("输入消息..."));
-    conversationEdit->setReadOnly(true);
-    conversationEdit->appendPlainText(QStringLiteral("这里将显示对话记录："));
+    auto *shell = new QHBoxLayout(root);
+    shell->setContentsMargins(0,0,0,0);
+    shell->setSpacing(0);
 
-    statusLabel->setObjectName(QStringLiteral("statusLabel"));
-    inputEdit->setObjectName(QStringLiteral("inputEdit"));
-    sendButton->setObjectName(QStringLiteral("sendButton"));
-    newConversationButton->setObjectName(QStringLiteral("newConversationButton"));
-    conversationEdit->setObjectName(QStringLiteral("conversationEdit"));
+    auto *rail = new QWidget;
+    rail->setObjectName("rail");
+    rail->setFixedWidth(210);
+    shell->addWidget(rail);
+    auto *side = new QVBoxLayout(rail);
+    side->setContentsMargins(16,16,16,14);
+    side->setSpacing(5);
+    auto *brand = new QHBoxLayout;
+    auto *mark = label({});
+    mark->setPixmap(ui::emblem(32));
+    brand->addWidget(mark);
+    brand->addWidget(label("Zoey","brand"));
+    brand->addStretch();
+    side->addLayout(brand);
+    side->addSpacing(8);
+    auto *clear = button("  新对话","newConversationButton",Icon::Plus,true);
+    clear->setToolTip("清空当前会话和草稿");
+    side->addWidget(clear);
+    side->addSpacing(4);
+    auto *chatNav = button("  AI 助手","nav",Icon::Chat);
+    auto *monitor = button("  网关监控","gatewayButton",Icon::Monitor);
+    auto *history = button("  历史会话","historyButton",Icon::History);
+    auto *devices = button("  设备中心","deviceButton",Icon::Pulse);
+    auto *group = new QButtonGroup(this);
+    for (auto *b : {chatNav,devices,monitor,history}) {
+        b->setCheckable(true);
+        group->addButton(b);
+        side->addWidget(b);
+    }
+    chatNav->setChecked(true);
+    side->addStretch();
+    side->addWidget(label("本机概览   /   LIVE"));
+    const std::array<Metric,4> metrics{{
+        {"最高温区"," °C"},{"内存使用率","%"},{"根分区使用率","%"},{"1 分钟平均负载",""}
+    }};
+    for (const auto &m : metrics) {
+        auto *row = new QHBoxLayout;
+        row->addWidget(label(m.name));
+        row->addStretch();
+        row->addWidget(m.brief);
+        side->addLayout(row);
+    }
 
-    auto *header = new QHBoxLayout;
-    header->addWidget(titleLabel);
-    header->addStretch();
-    header->addWidget(statusLabel);
-    layout->addLayout(header);
+    auto *main = new QVBoxLayout;
+    shell->addLayout(main,1);
+    main->setContentsMargins(24,14,24,12);
+    auto *top = new QHBoxLayout;
+    const auto model = ModelConfig{}.modelId.section('/',-1).section("-GGUF",0,0);
+    top->addWidget(label(model,"heading"));
+    top->addWidget(label("  /  本地推理"));
+    top->addStretch();
+    auto *status = label({},"statusLabel");
+    status->setWordWrap(true);
+    top->addWidget(status);
+    auto *toggle = new QPushButton;
+    toggle->setObjectName("themeButton");
+    toggle->setCursor(Qt::PointingHandCursor);
+    top->addWidget(toggle);
+    const auto applyTheme = [=](bool dark) {
+        root->setStyleSheet(ui::style(dark));
+        toggle->setText(dark ? "浅色模式" : "深色模式");
+        const QColor ink(dark ? "#a7e6d6" : "#24544e");
+        chatNav->setIcon(ui::icon(Icon::Chat,ink));
+        monitor->setIcon(ui::icon(Icon::Monitor,ink));
+        devices->setIcon(ui::icon(Icon::Pulse,ink));
+        history->setIcon(ui::icon(Icon::History,ink));
+        for (auto *copy : root->findChildren<QPushButton *>("copyButton"))
+            copy->setIcon(ui::icon(Icon::Copy,ink));
+    };
+    connect(toggle,&QPushButton::clicked,this,[=] {
+        QSettings settings;
+        const bool dark=!settings.value("ui/dark",false).toBool();
+        settings.setValue("ui/dark",dark);
+        applyTheme(dark);
+    });
+    main->addLayout(top);
+    auto *pages = new QStackedWidget;
+    pages->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+    setMinimumSize(780,520);
+    main->addWidget(pages,1);
+    auto *chat = new QWidget;
+    pages->addWidget(chat);
+    auto *body = new QVBoxLayout(chat);
+    body->setContentsMargins(8,12,8,0);
+    body->setSpacing(10);
+    auto *welcome = new QWidget;
+    auto *intro = new QVBoxLayout(welcome);
+    intro->setSpacing(8);
+    intro->addStretch();
+    auto *logo = label({});
+    logo->setPixmap(ui::emblem(68));
+    intro->addWidget(logo,0,Qt::AlignCenter);
+    intro->addWidget(label("你好，我是 Zoey","hero"),0,Qt::AlignCenter);
+    intro->addWidget(label("有什么想问的？也可以让我看看网关的运行状态。"),0,Qt::AlignCenter);
+    body->addWidget(welcome,1);
+    auto *scroll = new QScrollArea;
+    scroll->setObjectName("conversationEdit");
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *thread = new QWidget;
+    thread->setObjectName("thread");
+    auto *list = new QVBoxLayout(thread);
+    list->setAlignment(Qt::AlignTop);
+    list->setSpacing(12);
+    scroll->setWidget(thread);
+    body->addWidget(scroll,1);
+    scroll->hide();
+    connect(scroll->verticalScrollBar(),&QScrollBar::rangeChanged,this,[scroll](int,int end){
+        scroll->verticalScrollBar()->setValue(end);
+    });
 
-    auto *metrics = new QLabel(centralWidget);
-    metrics->setObjectName(QStringLiteral("metricsLabel"));
-    metrics->setTextFormat(Qt::PlainText);
-    metrics->setWordWrap(true);
-    metrics->setStyleSheet(QStringLiteral(
-        "background: #103748; color: #e2f7f3; padding: 14px; border-radius: 8px; font-size: 16px;"));
-    layout->addWidget(metrics);
-    auto *analysis = new QPushButton(QStringLiteral("分析网关状态"), centralWidget);
-    analysis->setObjectName(QStringLiteral("analysisButton"));
+    auto *box = new QWidget;
+    box->setObjectName("composer");
+    box->setMaximumWidth(720);
+    auto *composer = new QHBoxLayout(box);
+    composer->setContentsMargins(12,13,13,13);
+    auto *input = new QLineEdit;
+    input->setObjectName("inputEdit");
+    input->setPlaceholderText("给 Zoey 发送消息…");
+    auto *send = button({},"sendButton",Icon::Send,true);
+    send->setFixedSize(38,38);
+    send->setAccessibleName("发送消息");
+    send->setToolTip("发送消息 (Enter)");
+    composer->addWidget(input,1);
+    composer->addWidget(send);
+    auto *center = new QHBoxLayout;
+    center->addStretch(1);
+    center->addWidget(box,100);
+    center->addStretch(1);
+    body->addLayout(center);
     auto *actions = new QHBoxLayout;
-    actions->addWidget(new QLabel(QStringLiteral("本机采样 · 每 2 秒刷新 · 分析时保留快照"), centralWidget));
+    auto *quick = button(" 分析网关状态","chip",Icon::Pulse);
+    auto *inspect = button(" 查看实时指标","chip",Icon::Monitor);
     actions->addStretch();
-    actions->addWidget(analysis);
-    layout->addLayout(actions);
+    quick->setIcon(ui::icon(Icon::Pulse,QColor("#519b8c")));
+    inspect->setIcon(ui::icon(Icon::Monitor,QColor("#519b8c")));
+    actions->addWidget(quick);
+    actions->addWidget(inspect);
+    actions->addStretch();
+    body->addLayout(actions);
+    auto *space = new QWidget;
+    body->addWidget(space,1);
+    auto *hint = label({});
+    body->addWidget(hint,0,Qt::AlignCenter);
 
-    const auto refresh = [metrics]() {
-        const auto sample = sampleTelemetry();
-        const auto format = [](std::optional<double> value, const QString &unit, int decimals = 1) {
-            return value ? QString::number(*value, 'f', decimals) + unit : QStringLiteral("不可用");
-        };
-        const QStringList readings{
-            QStringLiteral("最高温区 ") + format(sample.temperatureC, QStringLiteral(" °C"))
-                + (sample.zone.empty() ? QString() : QStringLiteral(" (") +
-                   QString::fromStdString(sample.zone) + QStringLiteral(")")),
-            QStringLiteral("内存使用率 ") + format(sample.memoryPercent, QStringLiteral("%")),
-            QStringLiteral("根分区使用率 ") + format(sample.diskPercent, QStringLiteral("%")),
-            QStringLiteral("1 分钟平均负载 ") + format(sample.load1, QString(), 2)
-        };
-        metrics->setText(QStringLiteral("网关快照  ") +
-            QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")) +
-            QStringLiteral("\n") + readings.join(QStringLiteral("    |    ")));
-        return sample.available();
+    auto *gateway = new QWidget;
+    pages->addWidget(gateway);
+    auto *archive = new Archive(this);
+    auto *library = new QWidget;
+    pages->addWidget(library);
+    auto *lamp=new Lamp(this);
+    auto *devicePage=ui::lampView(lamp);
+    pages->addWidget(devicePage);
+    connect(devices,&QPushButton::clicked,this,[=] { pages->setCurrentWidget(devicePage); });
+    auto *libraryLayout = new QVBoxLayout(library);
+    libraryLayout->setSpacing(12);
+    libraryLayout->addWidget(label("历史会话","hero"));
+    auto *save = new QCheckBox("在此设备保存后续对话");
+    save->setChecked(archive->enabled());
+    libraryLayout->addWidget(save);
+    auto *notice = label("本地明文保存最近 30 个会话，每个最多 50 轮。关闭后已有记录仍可查看。");
+    notice->setWordWrap(true);
+    libraryLayout->addWidget(notice);
+    auto *entries = new QListWidget;
+    entries->setObjectName("sessions");
+    libraryLayout->addWidget(entries,1);
+    auto *empty = label("暂无记录。开启保存后，成功的问答会显示在这里。");
+    empty->setWordWrap(true);
+    libraryLayout->addWidget(empty,1,Qt::AlignCenter);
+    auto *controls = new QHBoxLayout;
+    auto *remove = new QPushButton("删除记录");
+    auto *resume = new QPushButton("继续对话");
+    resume->setObjectName("resumeButton");
+    controls->addWidget(remove);
+    controls->addStretch();
+    controls->addWidget(resume);
+    libraryLayout->addLayout(controls);
+    const auto populate = [=] {
+        entries->clear();
+        for (int i=0;i<archive->count();++i) entries->addItem(archive->summary(i));
+        empty->setVisible(!archive->count());
+        entries->setVisible(archive->count()>0);
+        if (archive->count()) entries->setCurrentRow(0);
+    };
+    auto *panel = new QVBoxLayout(gateway);
+    panel->setSpacing(8);
+    panel->setContentsMargins(6,0,6,0);
+    panel->addWidget(label("网关监控","hero"));
+    panel->addWidget(label("本机数据  ·  每 2 秒采样  ·  最近 2 分钟相对趋势"));
+    auto *grid = new QGridLayout;
+    grid->setSpacing(8);
+    int index=0;
+    for (const auto &m : metrics) {
+        auto *card = new QWidget;
+        card->setObjectName("card");
+        auto *col = new QVBoxLayout(card);
+        col->setContentsMargins(16,8,16,8);
+        col->setSpacing(3);
+        col->addWidget(label(m.name));
+        col->addWidget(m.value);
+        col->addWidget(m.trend,1);
+        grid->addWidget(card,index/2,index%2);
+        ++index;
+    }
+    panel->addLayout(grid,1);
+    auto *snapshot = label({},"metricsLabel");
+    snapshot->setWordWrap(true);
+    snapshot->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    panel->addWidget(snapshot);
+    auto *analysis = button(" 分析网关状态","analysisButton",Icon::Pulse,true);
+    panel->addWidget(analysis,0,Qt::AlignRight);
+    const auto refresh = [metrics,snapshot] {
+        const auto s=sampleTelemetry();
+        snapshot->setProperty("available",s.available());
+        metrics[0].update(s.temperatureC);
+        metrics[1].update(s.memoryPercent);
+        metrics[2].update(s.diskPercent);
+        metrics[3].update(s.load1);
+        QStringList parts;
+        for (const auto &m : metrics) parts << m.name+" "+m.value->text();
+        if (!s.zone.empty()) parts[0]+=" ("+QString::fromStdString(s.zone)+")";
+        snapshot->setText("网关快照  "+QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss")
+                          +"\n"+parts.join("  ·  "));
     };
     auto *timer = new QTimer(this);
-    connect(timer, &QTimer::timeout, this, [refresh]() { refresh(); });
+    connect(timer,&QTimer::timeout,this,refresh);
     refresh();
     timer->start(2000);
-    connect(analysis, &QPushButton::clicked, this, [refresh, metrics, conversationEdit, &controller]() {
-        if (!refresh()) {
-            conversationEdit->appendPlainText(QStringLiteral("无法读取本机指标，请检查 Linux 系统接口。"));
+
+    const auto showChat = [=] {
+        chatNav->setChecked(true);
+        pages->setCurrentWidget(chat);
+        input->setFocus();
+    };
+    connect(chatNav,&QPushButton::clicked,this,showChat);
+    connect(inspect,&QPushButton::clicked,monitor,&QPushButton::click);
+    connect(monitor,&QPushButton::clicked,this,[=] { pages->setCurrentWidget(gateway); });
+    const auto sync = [=,&controller] {
+        const bool idle = !controller.isBusy();
+        const bool ready = controller.status()=="模型已就绪";
+        status->setText(idle ? controller.status() : QStringLiteral("正在生成…"));
+        status->setStyleSheet(ready ? "color:#116f60; background:#e6f4ec; padding:6px 12px; border-radius:12px; font-size:13px;"
+                                    : "color:#88531e; background:#fff2dc; padding:6px 12px; border-radius:12px; font-size:13px;");
+        clear->setEnabled(idle);
+        resume->setEnabled(idle && entries->currentRow()>=0);
+        remove->setEnabled(idle && entries->currentRow()>=0);
+        save->setEnabled(idle);
+        send->setEnabled(idle && !input->text().trimmed().isEmpty());
+        for (auto *b : {analysis,quick}) b->setEnabled(idle && ready);
+    };
+    connect(&controller,&AppController::busyChanged,this,sync);
+    connect(&controller,&AppController::statusChanged,this,sync);
+    connect(input,&QLineEdit::textChanged,this,sync);
+    connect(input,&QLineEdit::returnPressed,send,&QPushButton::click);
+
+    connect(quick,&QPushButton::clicked,analysis,&QPushButton::click);
+    connect(analysis,&QPushButton::clicked,this,[=,&controller] {
+        showChat();
+        if (!snapshot->property("available").toBool()) {
+            snapshot->setText("无法读取本机指标，请检查 Linux 系统接口。");
+            monitor->click();
             return;
         }
-        controller.sendMessage(metrics->text() + QStringLiteral(
-            "\n仅根据这次真实采样，用中文概括资源状况并给出一条建议，限60字。"
-            "忽略不可用项，不推断趋势或未提供的硬件阈值。"));
+        controller.sendMessage(snapshot->text()+"\n仅根据这次采样，用中文概括资源状况并给出一条建议，限60字。忽略不可用项，不推断趋势或硬件阈值。");
     });
-    layout->addWidget(conversationEdit);
-    layout->addLayout(inputLayout);
-    setCentralWidget(centralWidget);
-
-    // 忙碌时临时显示生成提示；服务状态仍由控制器保存，生成结束后恢复显示。
-    const auto updateUi = [analysis, statusLabel, sendButton, newConversationButton, &controller]() {
-        const bool busy = controller.isBusy();
-        analysis->setEnabled(!busy && controller.status() == QStringLiteral("模型已就绪"));
-        sendButton->setEnabled(!busy);
-        newConversationButton->setEnabled(!busy);
-        sendButton->setText(busy ? QStringLiteral("生成中...") : QStringLiteral("发送"));
-        statusLabel->setText(busy ? QStringLiteral("正在生成...") : controller.status());
+    const auto active = [=](bool on) {
+        welcome->setVisible(!on);
+        space->setVisible(!on);
+        scroll->setVisible(on);
     };
-
-    // this 是连接的 context：窗口关闭并销毁后，这些回调会自动断开。
-    connect(&controller, &AppController::busyChanged, this, updateUi);
-    connect(&controller, &AppController::statusChanged, this, updateUi);
-    connect(inputEdit, &QLineEdit::returnPressed, sendButton, &QPushButton::click);
-    connect(sendButton, &QPushButton::clicked,
-            this, [inputEdit, &controller]() {
-        controller.sendMessage(inputEdit->text());
+    const QString source=qEnvironmentVariableIsSet("ZOEY_SIMULATED") ? "虚拟台灯 · " : "MQTT · ";
+    connect(send,&QPushButton::clicked,this,[=,&controller] {
+        const auto text=input->text().trimmed();
+        if (text!="打开台灯" && text!="关闭台灯" && text!="台灯状态") {
+            controller.sendMessage(text);
+            return;
+        }
+        active(true);
+        input->clear();
+        addMessage(list,text,"user");
+        if (text=="台灯状态" || !lamp->available()) {
+            addMessage(list,source+lamp->description(),"answer");
+            return;
+        }
+        send->setProperty("lampPending",true);
+        addMessage(list,source+"已请求设备操作","answer");
+        lamp->request(text=="打开台灯");
     });
-    connect(&controller, &AppController::messageAccepted,
-            this, [inputEdit, conversationEdit](const QString &message) {
-        // Core 接受消息后才更新界面；过长或被忽略的输入保留在输入框。
-        conversationEdit->appendPlainText(QStringLiteral("你：") + message);
-        if (inputEdit->text().trimmed() == message)
-            inputEdit->clear();
+    connect(lamp,&Lamp::result,this,[=](bool ok,const QString &message) {
+        if (!send->property("lampPending").toBool()) return;
+        send->setProperty("lampPending",false);
+        addMessage(list,source+message,ok?"answer":"error");
     });
-    connect(newConversationButton, &QPushButton::clicked,
-            &controller, &AppController::newConversation);
-    connect(&controller, &AppController::conversationCleared,
-            this, [inputEdit, conversationEdit]() {
-        inputEdit->clear();
-        conversationEdit->clear();
-        conversationEdit->appendPlainText(QStringLiteral("这里将显示对话记录："));
+    connect(&controller,&AppController::messageAccepted,this,[=](const QString &text) {
+        active(true);
+        if (input->text().trimmed()==text) input->clear();
+        addMessage(list,text.startsWith(snapshot->text()+"\n仅根据") ? text.section('\n',0,1) : text,"user");
     });
-    connect(&controller, &AppController::replyReceived,
-            this, [conversationEdit](const QString &text) {
-        conversationEdit->appendPlainText(QStringLiteral("Zoey：") + text);
+    connect(&controller,&AppController::replyReceived,this,[=](const QString &text) {
+        active(true);
+        addMessage(list,text,"answer");
     });
-
-    connect(&controller, &AppController::errorOccurred,
-            this, [conversationEdit](const QString &message) {
-        conversationEdit->appendPlainText(QStringLiteral("错误：") + message);
+    connect(&controller,&AppController::errorOccurred,this,[=](const QString &text) {
+        active(true);
+        addMessage(list,text,"error");
     });
-    // 控制器可能在窗口创建前已经进入忙碌状态，不能只等待下一次信号。
-    updateUi();
+    connect(clear,&QPushButton::clicked,&controller,&AppController::newConversation);
+    connect(&controller,&AppController::conversationCleared,this,[=] {
+        send->setProperty("lampPending",false);
+        while (auto *item=list->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        input->clear();
+        active(false);
+        showChat();
+    });
+    const auto updateHint = [=] {
+        hint->setText(archive->enabled() ? "已开启本机历史记录" : "历史保存已关闭");
+    };
+    connect(entries,&QListWidget::currentRowChanged,this,sync);
+    connect(history,&QPushButton::clicked,this,[=] {
+        populate();
+        pages->setCurrentWidget(library);
+    });
+    connect(save,&QCheckBox::toggled,this,[=](bool on) {
+        archive->setEnabled(on);
+        updateHint();
+    });
+    connect(&controller,&AppController::conversationCleared,this,[=] { archive->reset(); });
+    connect(&controller,&AppController::turnCompleted,this,[=](const QString &q,const QString &a) {
+        if (!archive->append(q,a)) hint->setText("记录写入失败，请检查本机存储权限");
+        if (pages->currentWidget()==library) populate();
+    });
+    connect(remove,&QPushButton::clicked,this,[=] {
+        const auto row=entries->currentRow();
+        if (row<0 || QMessageBox::question(this,"删除记录","删除此条本机历史记录？此操作无法撤销。",
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        if (!archive->remove(row)) QMessageBox::warning(this,"删除失败","请检查存储权限。");
+        populate();
+    });
+    connect(entries,&QListWidget::itemActivated,resume,&QPushButton::click);
+    connect(resume,&QPushButton::clicked,this,[=,&controller] {
+        const int row=entries->currentRow();
+        if (row<0 || controller.isBusy()) return;
+        if ((!input->text().isEmpty() || list->count()) &&
+            QMessageBox::question(this,"切换会话","切换将清空当前窗口及草稿。继续吗？",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        controller.newConversation();
+        const auto messages=archive->open(row);
+        controller.restoreConversation(messages);
+        for (const auto &m : messages) {
+            const bool user=m.role==ChatMessage::Role::User;
+            const bool snapshotMessage=user && m.content.startsWith("网关快照  ") && m.content.contains("\n仅根据这次采样");
+            addMessage(list,snapshotMessage ? m.content.section('\n',0,1) : m.content,user?"user":"answer");
+        }
+        active(!messages.isEmpty());
+    });
+    updateHint();
+    applyTheme(QSettings().value("ui/dark",false).toBool());
+    sync();
+    showChat();
 }
-
 } // namespace zoey

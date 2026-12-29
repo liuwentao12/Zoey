@@ -1,7 +1,16 @@
+#include "core/archive.h"
+#include "ui/markdown.h"
+#include <QTemporaryDir>
+#include <QSettings>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QListWidget>
 #include "core/appcontroller.h"
 #include "ui/mainwindow.h"
 
 #include <QLabel>
+#include <QStackedWidget>
+#include <QDir>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -12,8 +21,167 @@
 class MainWindowTest : public QObject
 {
     Q_OBJECT
+    QTemporaryDir settingsDir;
 
 private slots:
+    void lampChat()
+    {
+        if (!qEnvironmentVariableIsSet("ZOEY_UI_LAMP_TEST")) QSKIP("requires virtual lamp");
+        zoey::AppController controller;
+        zoey::MainWindow window(controller);
+        window.show();
+        auto *nav=window.findChild<QPushButton *>("deviceButton");
+        auto *on=window.findChild<QPushButton *>("lampOn");
+        auto *off=window.findChild<QPushButton *>("lampOff");
+        auto *input=window.findChild<QLineEdit *>("inputEdit");
+        auto *send=window.findChild<QPushButton *>("sendButton");
+        auto *chat=window.findChild<QPushButton *>("nav");
+        QVERIFY(nav && on && off && input && send && chat);
+        QSignalSpy requests(&controller,&zoey::AppController::messageRequested);
+        nav->click();
+        QTRY_VERIFY_WITH_TIMEOUT(on->isEnabled(),10000);
+        chat->click();
+        input->setText("打开台灯");
+        send->click();
+        QTRY_VERIFY_WITH_TIMEOUT(off->isEnabled(),6000);
+        QVERIFY(!send->property("lampPending").toBool());
+        QCOMPARE(requests.count(),0);
+        nav->click();
+        off->click();
+        QTRY_VERIFY_WITH_TIMEOUT(on->isEnabled(),6000);
+        chat->click();
+        input->setText("不要打开台灯");
+        send->click();
+        QCOMPARE(requests.count(),1);
+        QVERIFY(on->isEnabled());
+    }
+
+    void boundedArchive()
+    {
+        zoey::Archive db(nullptr);
+        db.setEnabled(true);
+        for (int i=0;i<51;++i) QVERIFY(db.append(QString::number(i),"ok"));
+        QCOMPARE(db.count(),1);
+        const auto messages=db.open(0);
+        QCOMPARE(messages.size(),100);
+        QCOMPARE(messages.first().content,QStringLiteral("1"));
+        db.reset();
+        QVERIFY(db.append("second","reply"));
+        QCOMPARE(db.count(),2);
+        QVERIFY(db.remove(0));
+        QCOMPARE(db.count(),1);
+        db.setEnabled(false);
+        QVERIFY(db.append("ignored","ignored"));
+        QCOMPARE(db.count(),1);
+        QVERIFY(db.remove(0));
+        QCOMPARE(db.count(),0);
+    }
+
+    void replyDoesNotEmbedResources()
+    {
+        zoey::ui::ReplyDocument doc;
+        const auto html=doc.render("![test](file:///unavailable.png) <img src='file:///invalid.png'>");
+        QVERIFY(!html.contains("<img",Qt::CaseInsensitive));
+    }
+    void initTestCase()
+    {
+        QCoreApplication::setOrganizationName("ZoeyTests");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settingsDir.path());
+    }
+    void init() { QSettings().clear(); }
+
+    void restoreSessionAndTheme()
+    {
+        const QString reply="**建议**\n\n- 读取负载\n- 执行 `free -m`";
+        {
+            zoey::AppController c;
+            zoey::MainWindow w(c);
+            auto *save=w.findChild<QCheckBox *>();
+            QVERIFY(save && !save->isChecked());
+            c.sendMessage("私人消息");
+            c.handleReply("好的");
+            w.findChild<QPushButton *>("historyButton")->click();
+            QCOMPARE(w.findChild<QListWidget *>()->count(),0);
+            save->click();
+            c.newConversation();
+            w.findChild<QPushButton *>("themeButton")->click();
+            c.sendMessage("网关负载怎么看？");
+            QVERIFY(!save->isEnabled());
+            c.handleReply(reply);
+            c.sendMessage("不要存");
+            c.handleError("模拟超时");
+        }
+        zoey::AppController c;
+        zoey::MainWindow w(c);
+        w.show();
+        c.setStatus("模型已就绪");
+        QCOMPARE(w.findChild<QPushButton *>("themeButton")->text(),QString("浅色模式"));
+        w.findChild<QPushButton *>("historyButton")->click();
+        QCOMPARE(w.findChild<QListWidget *>()->count(),1);
+        w.findChild<QPushButton *>("resumeButton")->click();
+        auto *answer=w.findChild<QLabel *>("answer");
+        QVERIFY(answer && answer->textFormat()==Qt::RichText);
+        QVERIFY(!answer->text().contains("**建议**"));
+        w.findChild<QPushButton *>("copyButton")->click();
+        QCOMPARE(QApplication::clipboard()->text(),reply);
+        QApplication::processEvents();
+        const QString dir=qEnvironmentVariable("ZOEY_PREVIEW");
+        if (!dir.isEmpty()) QVERIFY(w.grab().save(dir+"/dark.png"));
+        auto *toggle=w.findChild<QPushButton *>("themeButton");
+        const auto background = [&] {
+            QApplication::processEvents();
+            return w.grab().toImage().pixelColor(300,400).lightness();
+        };
+        QVERIFY(background()<80);
+        toggle->click();
+        QVERIFY(background()>220);
+        toggle->click();
+        QVERIFY(background()<80);
+        QSignalSpy spy(&c,&zoey::AppController::messageRequested);
+        c.sendMessage("解释第二条");
+        const auto messages=spy.first().first().value<zoey::ChatMessages>();
+        QCOMPARE(messages.size(),3);
+        QCOMPARE(messages.at(1).content,reply);
+    }
+    void navigateAndReset()
+    {
+        zoey::AppController controller;
+        controller.setStatus("模型已就绪");
+        zoey::MainWindow window(controller);
+        window.show();
+        const auto capture = [&](const QString &name) {
+            QApplication::processEvents();
+            const QString dir = qEnvironmentVariable("ZOEY_PREVIEW");
+            if (!dir.isEmpty()) QVERIFY(window.grab().save(dir+"/"+name+".png"));
+        };
+        capture("home");
+        auto *pages = window.findChild<QStackedWidget *>();
+        auto *monitor = window.findChild<QPushButton *>("gatewayButton");
+        auto *analysis = window.findChild<QPushButton *>("analysisButton");
+        auto *clear = window.findChild<QPushButton *>("newConversationButton");
+        QVERIFY(pages && monitor && analysis && clear);
+        monitor->click();
+        QCOMPARE(pages->currentIndex(),1);
+        capture("gateway");
+        analysis->click();
+        QCOMPARE(pages->currentIndex(),0);
+        QVERIFY(!clear->isEnabled());
+        controller.handleReply("这是一次本机采样。可以在模型推理时再次采样，对比内存使用率和系统负载。");
+        QVERIFY(window.findChild<QPushButton *>("copyButton"));
+        capture("chat");
+        auto *user = window.findChild<QLabel *>("user");
+        auto *answer = window.findChild<QLabel *>("answer");
+        QVERIFY(user && answer);
+        QVERIFY(user->width()>=350);
+        QVERIFY(answer->width()>450);
+        clear->click();
+        QVERIFY(!window.findChild<QPushButton *>("copyButton"));
+        window.resize(800,540);
+        capture("compact");
+        QVERIFY(window.width()<=800 && window.height()<=540);
+    }
+
     void analysisUsesSnapshotAndPreservesDraft()
     {
         zoey::AppController controller;
