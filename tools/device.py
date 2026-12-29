@@ -8,6 +8,9 @@ import paho.mqtt.client as mqtt
 device_id = os.getenv("ZOEY_DEVICE_ID", "node-01")
 if not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", device_id):
     raise SystemExit("Invalid ZOEY_DEVICE_ID")
+caps = os.getenv("ZOEY_VIRTUAL_CAPS", "state,switch")
+if caps not in ("state", "state,switch"):
+    raise SystemExit("Invalid ZOEY_VIRTUAL_CAPS")
 ROOT = f"zoey/v1/{device_id}/"
 client = mqtt.Client(client_id=f"zoey-virtual-{device_id}")
 if os.getenv("ZOEY_MQTT_USER"):
@@ -19,7 +22,9 @@ lock = threading.Lock()
 
 def connected(c, userdata, flags, rc):
     if rc == 0:
-        c.subscribe(ROOT+"set", qos=1)
+        if caps == "state,switch":
+            c.subscribe(ROOT+"set", qos=1)
+        c.publish(ROOT+"capabilities", caps)
         c.publish(ROOT+"state", value)
 
 
@@ -46,6 +51,7 @@ try:
         time.sleep(2)
         with lock:
             if client.is_connected():
+                client.publish(ROOT+"capabilities", caps)
                 client.publish(ROOT+"state", value)
 finally:
     client.disconnect()

@@ -6,6 +6,7 @@ Zoey is a desktop application for exploring **on-device AI** on ARM Linux boards
 
 ## What works today
 
+- MQTT discovery and a broker-specific SQLite directory. Discovered nodes do not gain control permissions.
 - MQTT device management for up to 16 configured nodes, with user confirmation before sending model-suggested commands
 
 - Live Linux host telemetry and on-demand local AI analysis of timestamped snapshots
@@ -14,7 +15,7 @@ Zoey is a desktop application for exploring **on-device AI** on ARM Linux boards
 - CMake Debug/Release build presets, module architecture documentation, and a test scaffold
 - Local Qwen3-4B inference via an OpenAI-compatible HTTP endpoint
 
-**Planned** — streaming chat, multi-device discovery, general AI tool calling, voice input, and RK3588 NPU inference.
+**Planned** — streaming chat, general AI tool calling, voice input, and RK3588 NPU inference.
 
 ## System overview
 
@@ -29,7 +30,7 @@ Device control   Qt → Device Center → libmosquitto → MQTT broker → Devic
 
 ## Build and explore
 
-Requirements: pkg-config, libmosquitto-dev, CMake 3.21+, C++17 compiler, Qt 5/6 (Core, Widgets, Network). Qt Test is additionally required for Debug tests. A compatible llama.cpp server binary and local GGUF model are needed for inference.
+Requirements: pkg-config, libmosquitto-dev libqt5sql5-sqlite, CMake 3.21+, C++17 compiler, Qt 5/6 (Core, Widgets, Network, Sql). Qt Test is additionally required for Debug tests. A compatible llama.cpp server binary and local GGUF model are needed for inference.
 
 ```bash
 cmake --preset debug
@@ -62,6 +63,8 @@ Zoey 将本地 AI 对话、网关监控和设备管理集成在同一个桌面�
 ## 设备管理
 
 可配置 1 至 16 个具备开关能力的 MQTT 节点。设置 `ZOEY_DEVICE_IDS=node-01,node-02` 后，在「设备中心」按 ID 切换节点，查看设备状态、发送控制指令并核对设备回执。预设口令可直接走本地控制通道。由模型建议的操作需要用户确认后才会发送。
+
+「设备目录」会自动列出广播能力的节点。未配置的节点仅供查看。旧节点需要定期向 `zoey/v1/<id>/capabilities` 发送 `state,switch` 才能继续接收控制指令。SQLite 保存设备 ID 和能力，不保存实时状态。
 
 按[设备管理演示指南](docs/devices.md)安装依赖后，在仓库根目录运行 `bash tools/virtual.sh`，即可使用虚拟节点验证控制流程。
 
@@ -118,7 +121,7 @@ MainWindow → AppController → AiClient → llama-server
 ## 网关实机演示
 
 在开发板图形桌面的仓库根目录运行 `bash demo.sh`，脚本依次构建 Debug、运行测试、启动窗口。
-Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev、pkg-config、libmosquitto-dev。模型路径和缓存要求见[配置说明](config/README.md)。
+Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev、pkg-config、libmosquitto-dev libqt5sql5-sqlite。模型路径和缓存要求见[配置说明](config/README.md)。
 服务使用 `-hf`，首次运行需准备好权重和网络。若端口 8080 已占用，请先确认原服务的用途。
 
 1. 核对面板时间每两秒更新。最高温区来自可读取的 /sys/class/thermal/thermal_zone*，可能是 GPU 或 SoC。内存为 1 − MemAvailable/MemTotal，根分区按已用与普通用户可用空间计算，1 分钟平均负载不是百分比。缺失指标显示不可用。
@@ -134,7 +137,7 @@ Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev、pkg-config、l
 - 本地 HTTP API
 - 自动启动模型服务、加载健康检查和进程退出状态通知
 - 多轮非流式对话、上下文裁剪、新对话、忙碌提示和请求错误展示
-- 后续规划：设备自动发现、通用工具调用
+- 后续规划：通用工具调用
 - 后续规划：语音、RAG、自动化和 RK3588 NPU 加速
 
 ## Current Progress
@@ -148,7 +151,7 @@ Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev、pkg-config、l
 - [x] Qt AI 对话界面
 - [ ] Mosquitto Broker
 - [x] 多设备管理（MQTT 状态上报、指令下发与回执）
-- [ ] 设备自动发现
+- [x] 设备自动发现、能力描述与 SQLite 目录
 - [ ] AI Tool Calling
 - [ ] RK3588 NPU 推理
 
@@ -204,7 +207,7 @@ Zoey/
 
 ## 构建与运行
 
-依赖 pkg-config、libmosquitto-dev、CMake 3.21+、C++17 编译器和 Qt 5/6 Core、Widgets、Network；Debug 测试额外需要 Qt Test。以下命令供手动构建时在项目根目录执行：
+依赖 pkg-config、libmosquitto-dev libqt5sql5-sqlite、CMake 3.21+、C++17 编译器和 Qt 5/6 Core、Widgets、Network、Sql；Debug 测试额外需要 Qt Test。以下命令供手动构建时在项目根目录执行：
 
 ```bash
 cmake --preset debug

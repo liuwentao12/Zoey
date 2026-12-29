@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QStackedWidget>
 #include <QTabWidget>
+#include <QTableWidget>
 #include "devices/device.h"
 #include <QDir>
 #include <QLineEdit>
@@ -26,6 +27,39 @@ class MainWindowTest : public QObject
     QTemporaryDir settingsDir;
 
 private slots:
+    void discovery()
+    {
+        if (!qEnvironmentVariableIsSet("ZOEY_DISCOVERY_TEST")) QSKIP("requires virtual devices");
+        zoey::AppController controller;
+        zoey::MainWindow window(controller);
+        window.show();
+        auto *table = window.findChild<QTableWidget *>("discoveredNodes");
+        auto *node = window.findChild<zoey::Device *>();
+        auto *on = window.findChild<QPushButton *>("deviceOn");
+        QVERIFY(table && node && on);
+        QTRY_COMPARE_WITH_TIMEOUT(table->rowCount(), 2, 10000);
+        QCOMPARE(table->item(0,0)->text(), QString("alpha"));
+        QCOMPARE(table->item(0,1)->text(), QString("状态"));
+        QCOMPARE(table->item(1,0)->text(), QString("beta"));
+        QCOMPARE(table->item(1,3)->text(), QString("仅发现"));
+        QCOMPARE(window.findChildren<zoey::Device *>().size(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(node->online(), 6000);
+        QVERIFY(!node->available());
+        QVERIFY(!on->isEnabled());
+        QSignalSpy result(node, &zoey::Device::result);
+        node->request(true);
+        QCOMPARE(result.count(), 1);
+        QVERIFY(!result.first().first().toBool());
+        auto *input = window.findChild<QLineEdit *>("inputEdit");
+        auto *send = window.findChild<QPushButton *>("sendButton");
+        QVERIFY(input && send);
+        QSignalSpy requests(&controller, &zoey::AppController::messageRequested);
+        input->setText("打开设备 beta");
+        send->click();
+        QCOMPARE(requests.count(), 0);
+        QCOMPARE(result.count(), 1);
+    }
+
     void multiDeviceChat()
     {
         if (!qEnvironmentVariableIsSet("ZOEY_MULTI_TEST")) QSKIP("requires two virtual devices");
@@ -36,7 +70,7 @@ private slots:
         auto *input = window.findChild<QLineEdit *>("inputEdit");
         auto *send = window.findChild<QPushButton *>("sendButton");
         QVERIFY(tabs && input && send);
-        QCOMPARE(tabs->count(), 2);
+        QCOMPARE(tabs->count(), 3);
         auto *first = tabs->widget(0)->findChild<QPushButton *>("deviceOn");
         auto *second = tabs->widget(1)->findChild<QPushButton *>("deviceOn");
         auto *secondOff = tabs->widget(1)->findChild<QPushButton *>("deviceOff");
