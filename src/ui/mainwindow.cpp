@@ -1,4 +1,5 @@
 #include "deviceview.h"
+#include "directoryview.h"
 #include <QTabWidget>
 #include <QRegularExpression>
 #include "core/archive.h"
@@ -274,7 +275,6 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     QList<Device *> nodes;
     auto *devicePage = new QTabWidget;
     devicePage->setObjectName("deviceTabs");
-    devicePage->setTabBarAutoHide(ids.size() <= 1);
     if (ids.isEmpty())
         devicePage->addTab(new QLabel("设备配置无效。请检查设备 ID、重复项及数量（1–16）。"), "配置");
     for (const auto &id : ids) {
@@ -288,6 +288,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
         connect(node, &Device::changed, devicePage, refresh);
         refresh();
     }
+    devicePage->addTab(ui::directoryView(ids), "设备目录");
     pages->addWidget(devicePage);
     connect(devices,&QPushButton::clicked,this,[=] { pages->setCurrentWidget(devicePage); });
     auto *libraryLayout = new QVBoxLayout(library);

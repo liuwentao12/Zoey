@@ -4,9 +4,24 @@
 
 ## 多节点配置
 
-设置 `ZOEY_DEVICE_IDS` 后，网关按列表顺序创建独立连接和设备页，忽略单节点设置。可指定 1 到 16 个不同的 ID，以英文逗号分隔，不加空格。空项、重复或非法 ID 会使整组配置失效。节点仍使用各自的 ID，不会自动发现新设备。
+设置 `ZOEY_DEVICE_IDS` 后，网关按列表顺序创建独立连接和设备页，忽略单节点设置。可指定 1 到 16 个不同的 ID，以英文逗号分隔，不加空格。空项、重复或非法 ID 会使整组配置失效。节点仍使用各自的 ID，自动发现的其他节点不会自动加入控制列表。
 
 运行 `ZOEY_DEVICE_IDS=alpha,beta bash tools/virtual.sh` 可同时启动两个虚拟节点。发送「打开设备 beta」，确认只有 beta 开启。使用「设备状态 alpha」核对另一节点。多节点模式下，省略 ID 或指定未知 ID 均不会执行操作。设备页的操作始终绑定该页 ID。
+
+## 自动发现和能力声明
+
+网关订阅 `zoey/v1/+/capabilities`。请为发现连接授予该主题的读取权限。节点每 2 秒向自己的 `zoey/v1/<id>/capabilities` 发送一条非保留消息。协议只接受以下两种值。
+
+| 内容 | 能力 |
+| --- | --- |
+| `state` | 只读状态 |
+| `state,switch` | 状态和开关控制 |
+
+旧节点迁移时需补充上述广播。仅收到状态、能力过期或能力未知时，控制入口保持禁用。已配置的节点须在最近 12 秒内声明开关能力且在线，才允许发送命令。能力声明不验证设备身份，Broker 仍须限制每个节点只能写入自己的主题。
+
+「设备目录」按 Broker 主机和端口分组，最多记录每组 128 个 ID。超过上限的新 ID 将被忽略。应用在 Qt AppDataLocation 下的 `devices.sqlite3` 中仅保存分组、节点 ID 与最近的能力。重启后所有能力均显示待确认，历史记录不会授权操作。数据库不可用时退回内存并提示。模拟模式使用内存数据库。
+
+运行 `ZOEY_DEVICE_IDS=alpha ZOEY_VIRTUAL_IDS=alpha,beta bash tools/virtual.sh`，可在目录中看到两个节点，只有 alpha 有控制页。设置 `ZOEY_VIRTUAL_CAPS=state` 可模拟只读节点。
 
 ## 本机演示
 
@@ -14,7 +29,7 @@
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake pkg-config qtbase5-dev fonts-noto-cjk libmosquitto-dev mosquitto python3-paho-mqtt
+sudo apt install build-essential cmake pkg-config qtbase5-dev libqt5sql5-sqlite fonts-noto-cjk libmosquitto-dev mosquitto python3-paho-mqtt
 bash tools/virtual.sh
 ```
 

@@ -22,8 +22,12 @@ add_test(NAME telemetry COMMAND tst_telemetry)
 
 add_executable(tst_device tst_device.cpp)
 target_link_libraries(tst_device PRIVATE zoey_devices Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME directory_persistence COMMAND tst_device directoryPersistence)
 add_test(NAME device_id COMMAND tst_device validId)
 if(DEFINED ENV{ZOEY_INTEGRATION})
+    add_test(NAME discovery_ui COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_mainwindow> discovery)
+    set_tests_properties(discovery_ui PROPERTIES ENVIRONMENT "ZOEY_DISCOVERY_TEST=1;ZOEY_DEVICE_IDS=alpha;ZOEY_VIRTUAL_IDS=alpha,beta;ZOEY_VIRTUAL_CAPS=state;QT_QPA_PLATFORM=offscreen" TIMEOUT 35)
+
     add_test(NAME device_roundtrip COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_device>)
     set_tests_properties(device_roundtrip PROPERTIES ENVIRONMENT "ZOEY_FAULT_TEST=1;ZOEY_DEVICE_ID=test_42" TIMEOUT 30)
 

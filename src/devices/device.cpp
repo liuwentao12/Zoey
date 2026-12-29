@@ -32,6 +32,8 @@ Device::Device(const QByteArray &id, QObject *parent)
       root("zoey/v1/" + deviceId + "/")
 {
     if (!validId(deviceId)) return;
+    switchLease.setSingleShot(true);
+    connect(&switchLease, &QTimer::timeout, this, &Device::changed);
     live.setSingleShot(true);
     deadline.setSingleShot(true);
     connect(&live,&QTimer::timeout,this,&Device::offline);
@@ -43,7 +45,11 @@ Device::Device(const QByteArray &id, QObject *parent)
     },Qt::QueuedConnection);
     connect(&transport,&Transport::received,this,[this](QByteArray topic,QByteArray data) {
         if (!broker) return;
-        if (topic==root + "state") {
+        if (topic == root + "capabilities") {
+            if (data == "state,switch") switchLease.start(12000);
+            else switchLease.stop();
+            emit changed();
+        } else if (topic==root + "state") {
             if (data=="OFFLINE") { offline(); return; }
             if (data!="ON" && data!="OFF") return;
             on=data=="ON";
@@ -59,7 +65,7 @@ Device::Device(const QByteArray &id, QObject *parent)
             else finish(true,on?"节点确认已开启":"节点确认已关闭");
         }
     },Qt::QueuedConnection);
-    transport.start(root, qEnvironmentVariable("ZOEY_MQTT_HOST","127.0.0.1").toUtf8(),
+    transport.start(root + "+", qEnvironmentVariable("ZOEY_MQTT_HOST","127.0.0.1").toUtf8(),
                     qEnvironmentVariable("ZOEY_MQTT_PORT","1883").toInt());
 }
 QString Device::description() const
@@ -67,6 +73,7 @@ QString Device::description() const
     if (!validId(deviceId)) return "设备 ID 无效";
     if (!broker) return "MQTT 未连接";
     if (!online()) return "等待设备上线";
+    if (!switchLease.isActive()) return on ? "只读 · 已开启" : "只读 · 已关闭";
     if (!available()) return "正在等待节点确认…";
     return on ? "设备在线 · 已开启" : "设备在线 · 已关闭";
 }
@@ -80,6 +87,7 @@ void Device::finish(bool success,const QString &detail)
 void Device::offline()
 {
     live.stop();
+    switchLease.stop();
     if (!pending.isEmpty()) finish(false,"节点断开，执行结果未知");
     else emit changed();
 }

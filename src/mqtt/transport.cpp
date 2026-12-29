@@ -30,10 +30,10 @@ Transport::Transport(QObject *parent) : QObject(parent)
             QByteArray(static_cast<const char*>(msg->payload),msg->payloadlen));
     });
 }
-void Transport::start(const QByteArray &root, const QByteArray &host,int port)
+void Transport::start(const QByteArray &filter, const QByteArray &host,int port)
 {
     if (!client || running) return;
-    subscription = root + "+";
+    subscription = filter;
     const auto user=qgetenv("ZOEY_MQTT_USER"), pass=qgetenv("ZOEY_MQTT_PASSWORD");
     if (!user.isEmpty() && mosquitto_username_pw_set(client,user.constData(),pass.constData())) return;
     if (mosquitto_connect_async(client,host.constData(),port,15)==0)

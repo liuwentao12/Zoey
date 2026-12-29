@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y qtbase5-dev fonts-noto-cjk libmosquitto-dev mosquitto python3-paho-mqtt
+      - run: sudo apt-get update && sudo apt-get install -y qtbase5-dev libqt5sql5-sqlite fonts-noto-cjk libmosquitto-dev mosquitto python3-paho-mqtt
       - run: ZOEY_INTEGRATION=1 cmake --preset debug
       - run: cmake --build --preset debug --parallel 2
       - run: mkdir -p /tmp/previews && ZOEY_PREVIEW=/tmp/previews ctest --preset debug
