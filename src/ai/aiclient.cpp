@@ -21,17 +21,35 @@ AiClient::AiClient(const ModelConfig &config, QObject *parent)
 
 void AiClient::sendMessage(const ChatMessages &messages)
 {
+    post(createRequestBody(messages), false);
+}
+
+void AiClient::requestTool(const QString &instruction, const QString &prompt, const QJsonArray &tools)
+{
+    auto body = createRequestBody({{ChatMessage::Role::User, prompt}});
+    auto messages = body.value("messages").toArray();
+    messages.prepend(QJsonObject{{"role", "system"}, {"content", instruction}});
+    body["messages"] = messages;
+    body["tools"] = tools;
+    body["tool_choice"] = "auto";
+    body["parallel_tool_calls"] = false;
+    body["temperature"] = 0;
+    post(body, true);
+}
+
+void AiClient::post(const QJsonObject &body, bool tools)
+{
     QNetworkRequest request{m_config.endpoint(QStringLiteral("/v1/chat/completions"))};
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setTransferTimeout(m_config.requestTimeoutMs);
 
     const QByteArray requestData =
-        QJsonDocument(createRequestBody(messages)).toJson(QJsonDocument::Compact);
+        QJsonDocument(body).toJson(QJsonDocument::Compact);
     QNetworkReply *reply = m_networkManager->post(request, requestData);
 
     // this 作为回调 context：客户端销毁后不会再执行该回调。
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        handleFinishedReply(reply);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, tools]() {
+        handleFinishedReply(reply, tools);
     });
 }
 
@@ -59,7 +77,7 @@ QJsonObject AiClient::createRequestBody(const ChatMessages &messages) const
     return body;
 }
 
-void AiClient::handleFinishedReply(QNetworkReply *reply)
+void AiClient::handleFinishedReply(QNetworkReply *reply, bool tools)
 {
     // finished 回调中不直接 delete；提前安排释放，下面的错误分支也不会遗漏。
     reply->deleteLater();
@@ -85,6 +103,28 @@ void AiClient::handleFinishedReply(QNetworkReply *reply)
     }
 
     const QJsonObject messageObject = choices.at(0).toObject().value("message").toObject();
+    if (tools) {
+        const auto choice = choices.first().toObject();
+        const auto calls = messageObject.value("tool_calls").toArray();
+        const auto reason = choice.value("finish_reason").toString();
+        if (choices.size() != 1 || calls.size() != 1 ||
+            (reason != "tool_calls" && reason != "stop")) {
+            emit errorOccurred("需要一个完整的工具调用，请明确单个操作或检查模型模板。");
+            return;
+        }
+        const auto call = calls.first().toObject();
+        const auto function = call.value("function").toObject();
+        const auto name = function.value("name").toString();
+        const auto raw = function.value("arguments").toString().toUtf8();
+        const auto args = QJsonDocument::fromJson(raw);
+        if (call.value("type").toString() != "function" || name.isEmpty() ||
+            raw.size() > 1024 || !args.isObject()) {
+            emit errorOccurred("工具调用格式无效。");
+            return;
+        }
+        emit toolRequested(name, args.object());
+        return;
+    }
     const QJsonValue content = messageObject.value("content");
     if (!content.isString()) {
         emit errorOccurred(QStringLiteral("模型返回结果缺少回复文字"));

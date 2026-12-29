@@ -4,6 +4,7 @@ add_library(zoey_ai STATIC
     modelservice.h
     aiclient.cpp
     aiclient.h
+    devicetools.h
     ../common/chatmessage.h
 )
 

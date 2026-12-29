@@ -6,6 +6,7 @@ Zoey is a desktop application for exploring **on-device AI** on ARM Linux boards
 
 ## What works today
 
+- Device tools via the OpenAI-compatible chat API. Read local status or confirm a proposed power change.
 - MQTT discovery and a broker-specific SQLite directory. Discovered nodes do not gain control permissions.
 - MQTT device management for up to 16 configured nodes, with user confirmation before sending model-suggested commands
 
@@ -15,7 +16,7 @@ Zoey is a desktop application for exploring **on-device AI** on ARM Linux boards
 - CMake Debug/Release build presets, module architecture documentation, and a test scaffold
 - Local Qwen3-4B inference via an OpenAI-compatible HTTP endpoint
 
-**Planned** — streaming chat, general AI tool calling, voice input, and RK3588 NPU inference.
+**Planned** — streaming chat, voice input, and RK3588 NPU inference.
 
 ## System overview
 
@@ -65,6 +66,8 @@ Zoey 将本地 AI 对话、网关监控和设备管理集成在同一个桌面�
 可配置 1 至 16 个具备开关能力的 MQTT 节点。设置 `ZOEY_DEVICE_IDS=node-01,node-02` 后，在「设备中心」按 ID 切换节点，查看设备状态、发送控制指令并核对设备回执。预设口令可直接走本地控制通道。由模型建议的操作需要用户确认后才会发送。
 
 「设备目录」会自动列出广播能力的节点。未配置的节点仅供查看。旧节点需要定期向 `zoey/v1/<id>/capabilities` 发送 `state,switch` 才能继续接收控制指令。SQLite 保存设备 ID 和能力，不保存实时状态。
+
+在设备页输入“现在开着吗？”或“请关闭当前设备”，点击「调用工具」。模型只能选择当前页提供的工具。查询直接显示网关读数，开关建议需在 30 秒内确认。普通聊天不调用这些工具。
 
 按[设备管理演示指南](docs/devices.md)安装依赖后，在仓库根目录运行 `bash tools/virtual.sh`，即可使用虚拟节点验证控制流程。
 
@@ -137,7 +140,7 @@ Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev、pkg-config、l
 - 本地 HTTP API
 - 自动启动模型服务、加载健康检查和进程退出状态通知
 - 多轮非流式对话、上下文裁剪、新对话、忙碌提示和请求错误展示
-- 后续规划：通用工具调用
+- 设备工具调用（查询状态、确认开关建议）
 - 后续规划：语音、RAG、自动化和 RK3588 NPU 加速
 
 ## Current Progress
@@ -152,7 +155,7 @@ Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev、pkg-config、l
 - [ ] Mosquitto Broker
 - [x] 多设备管理（MQTT 状态上报、指令下发与回执）
 - [x] 设备自动发现、能力描述与 SQLite 目录
-- [ ] AI Tool Calling
+- [x] AI Tool Calling（设备查询与开关）
 - [ ] RK3588 NPU 推理
 
 ## Tech Stack
