@@ -111,7 +111,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     auto *root = new QWidget;
     root->setObjectName("root");
     setCentralWidget(root);
-    root->setStyleSheet(QString::fromUtf8(ui::theme));
+
     auto *shell = new QHBoxLayout(root);
     shell->setContentsMargins(0,0,0,0);
     shell->setSpacing(0);
@@ -174,7 +174,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     toggle->setCursor(Qt::PointingHandCursor);
     top->addWidget(toggle);
     const auto applyTheme = [=](bool dark) {
-        root->setStyleSheet(QString::fromUtf8(ui::theme)+(dark ? QString::fromUtf8(ui::dark) : QString()));
+        root->setStyleSheet(ui::style(dark));
         toggle->setText(dark ? "浅色模式" : "深色模式");
         const QColor ink(dark ? "#a7e6d6" : "#24544e");
         chatNav->setIcon(ui::icon(Icon::Chat,ink));

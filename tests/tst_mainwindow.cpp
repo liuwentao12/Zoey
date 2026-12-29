@@ -83,6 +83,7 @@ private slots:
         zoey::AppController c;
         zoey::MainWindow w(c);
         w.show();
+        c.setStatus("模型已就绪");
         QCOMPARE(w.findChild<QPushButton *>("themeButton")->text(),QString("浅色模式"));
         w.findChild<QPushButton *>("historyButton")->click();
         QCOMPARE(w.findChild<QListWidget *>()->count(),1);
@@ -95,6 +96,16 @@ private slots:
         QApplication::processEvents();
         const QString dir=qEnvironmentVariable("ZOEY_PREVIEW");
         if (!dir.isEmpty()) QVERIFY(w.grab().save(dir+"/dark.png"));
+        auto *toggle=w.findChild<QPushButton *>("themeButton");
+        const auto background = [&] {
+            QApplication::processEvents();
+            return w.grab().toImage().pixelColor(300,400).lightness();
+        };
+        QVERIFY(background()<80);
+        toggle->click();
+        QVERIFY(background()>220);
+        toggle->click();
+        QVERIFY(background()<80);
         QSignalSpy spy(&c,&zoey::AppController::messageRequested);
         c.sendMessage("解释第二条");
         const auto messages=spy.first().first().value<zoey::ChatMessages>();

@@ -1,3 +1,4 @@
+#include <QString>
 #pragma once
 namespace zoey {
 namespace ui {
@@ -38,20 +39,20 @@ QListWidget::item { padding:12px; border-radius:10px; }
 QListWidget::item:selected { background:#d5e9e2; color:#16574b; }
 QCheckBox { spacing:9px; }
 )qss";
-constexpr auto dark = R"qss(
-QWidget { color:#e2efec; }
-QWidget#root { background:#142020; }
-#rail { background:#0f191a; border-right:1px solid #243938; }
-#small { color:#a4bdb7; }
-#card, #composer { background:#1d2d2d; border:1px solid #405a55; }
-QLineEdit { background:#1d2d2d; color:#edf6f4; }
-#user { background:#24493f; }
-#error { background:#482a29; color:#ffc4b5; }
-QPushButton:hover { background:#263e39; }
-QPushButton:checked, QListWidget::item:selected { background:#22483e; color:#a7f1d9; }
-QPushButton#chip { border:1px solid #3f5954; }
-QPushButton:disabled { color:#849994; }
-QScrollBar::handle:vertical { background:#46645e; }
-)qss";
+inline QString style(bool dark)
+{
+    QString css=QString::fromUtf8(theme);
+    if (!dark) return css;
+    const char *palette[][2]={
+        {"#192f30","#e2efec"},{"#fcfdfc","#142020"},{"#eff4f2","#0f191a"},
+        {"#e4ebe8","#243938"},{"#617573","#a4bdb7"},{"background:white","background:#1d2d2d"},
+        {"#dbe5e1","#405a55"},{"#afc8c1","#50736b"},{"#e2f2ec","#24493f"},
+        {"#a33725","#ffc4b5"},{"#fff0eb","#482a29"},{"#e1ebe7","#263e39"},
+        {"#d5e9e2","#22483e"},{"#0c5b4d","#a7f1d9"},{"#dce6e2","#3f5954"},
+        {"#16574b","#a7f1d9"},{"#c9d9d3","#46645e"},{"#a6bbb5","#38534c"}
+    };
+    for (const auto &pair : palette) css.replace(pair[0],pair[1]);
+    return css;
+}
 } // namespace ui
 } // namespace zoey
