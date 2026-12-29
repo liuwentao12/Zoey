@@ -29,4 +29,7 @@ if(DEFINED ENV{ZOEY_INTEGRATION})
 
     add_test(NAME device_ui COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_mainwindow> deviceChat)
     set_tests_properties(device_ui PROPERTIES ENVIRONMENT "ZOEY_UI_DEVICE_TEST=1;QT_QPA_PLATFORM=offscreen" TIMEOUT 35)
+
+    add_test(NAME multi_device_ui COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_mainwindow> multiDeviceChat)
+    set_tests_properties(multi_device_ui PROPERTIES ENVIRONMENT "ZOEY_MULTI_TEST=1;ZOEY_DEVICE_IDS=alpha,beta;QT_QPA_PLATFORM=offscreen" TIMEOUT 35)
 endif()

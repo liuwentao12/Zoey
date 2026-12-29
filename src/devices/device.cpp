@@ -13,9 +13,22 @@ bool Device::validId(const QByteArray &id)
     return true;
 }
 
+QList<QByteArray> Device::parseIds(const QByteArray &input)
+{
+    QList<QByteArray> ids;
+    for (const auto &id : input.split(',')) {
+        if (!validId(id) || ids.contains(id) || ids.size() >= 16) return {};
+        ids.append(id);
+    }
+    return ids;
+}
+
 Device::Device(QObject *parent)
-    : QObject(parent),
-      deviceId(qEnvironmentVariable("ZOEY_DEVICE_ID", "node-01").toUtf8()),
+    : Device(qEnvironmentVariable("ZOEY_DEVICE_ID", "node-01").toUtf8(), parent)
+{}
+
+Device::Device(const QByteArray &id, QObject *parent)
+    : QObject(parent), deviceId(id),
       root("zoey/v1/" + deviceId + "/")
 {
     if (!validId(deviceId)) return;

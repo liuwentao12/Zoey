@@ -1,12 +1,15 @@
 #pragma once
 #include "mqtt/transport.h"
 #include <QTimer>
+#include <QList>
 
 namespace zoey {
 class Device : public QObject {
     Q_OBJECT
 public:
     explicit Device(QObject *parent=nullptr);
+    explicit Device(const QByteArray &id, QObject *parent=nullptr);
+    static QList<QByteArray> parseIds(const QByteArray &input);
     static bool validId(const QByteArray &id);
     QByteArray id() const { return deviceId; }
     bool available() const { return live.isActive() && !deadline.isActive(); }

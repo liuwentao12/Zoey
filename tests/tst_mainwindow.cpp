@@ -10,6 +10,8 @@
 
 #include <QLabel>
 #include <QStackedWidget>
+#include <QTabWidget>
+#include "devices/device.h"
 #include <QDir>
 #include <QLineEdit>
 #include <QPushButton>
@@ -24,6 +26,40 @@ class MainWindowTest : public QObject
     QTemporaryDir settingsDir;
 
 private slots:
+    void multiDeviceChat()
+    {
+        if (!qEnvironmentVariableIsSet("ZOEY_MULTI_TEST")) QSKIP("requires two virtual devices");
+        zoey::AppController controller;
+        zoey::MainWindow window(controller);
+        window.show();
+        auto *tabs = window.findChild<QTabWidget *>("deviceTabs");
+        auto *input = window.findChild<QLineEdit *>("inputEdit");
+        auto *send = window.findChild<QPushButton *>("sendButton");
+        QVERIFY(tabs && input && send);
+        QCOMPARE(tabs->count(), 2);
+        auto *first = tabs->widget(0)->findChild<QPushButton *>("deviceOn");
+        auto *second = tabs->widget(1)->findChild<QPushButton *>("deviceOn");
+        auto *secondOff = tabs->widget(1)->findChild<QPushButton *>("deviceOff");
+        QVERIFY(first && second && secondOff);
+        QTRY_VERIFY_WITH_TIMEOUT(first->isEnabled() && second->isEnabled(),10000);
+        QSignalSpy requests(&controller,&zoey::AppController::messageRequested);
+        for (const auto &text : {"打开设备", "打开设备 unknown"}) {
+            input->setText(text);
+            send->click();
+            QVERIFY(first->isEnabled() && second->isEnabled());
+        }
+        input->setText("打开设备 beta");
+        send->click();
+        QVERIFY(first->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(secondOff->isEnabled(),6000);
+        QVERIFY(first->isEnabled());
+        QCOMPARE(requests.count(),0);
+        tabs->setCurrentIndex(1);
+        secondOff->click();
+        QTRY_VERIFY_WITH_TIMEOUT(second->isEnabled(),6000);
+        QVERIFY(first->isEnabled());
+    }
+
     void deviceChat()
     {
         if (!qEnvironmentVariableIsSet("ZOEY_UI_DEVICE_TEST")) QSKIP("requires virtual device");
@@ -44,7 +80,8 @@ private slots:
         input->setText("打开设备");
         send->click();
         QTRY_VERIFY_WITH_TIMEOUT(off->isEnabled(),6000);
-        QVERIFY(!send->property("devicePending").toBool());
+        auto *node = window.findChild<zoey::Device *>();
+        QVERIFY(node && !node->property("chatPending").toBool());
         QCOMPARE(requests.count(),0);
         nav->click();
         off->click();

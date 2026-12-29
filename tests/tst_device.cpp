@@ -5,6 +5,11 @@ class DeviceTest : public QObject {
     Q_OBJECT
 private slots:
     void validId() {
+        const QList<QByteArray> expected{"node-02", "node-01"};
+        QCOMPARE(zoey::Device::parseIds("node-02,node-01"), expected);
+        for (const char *ids : {"a,a", "a,", ",b", "a,+", "a, b", "a,,b"})
+            QVERIFY(zoey::Device::parseIds(ids).isEmpty());
+        QVERIFY(zoey::Device::parseIds("a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q").isEmpty());
         QVERIFY(zoey::Device::validId("Node_01-a"));
         QVERIFY(zoey::Device::validId(QByteArray(32, 'a')));
         QVERIFY(!zoey::Device::validId(QByteArray(33, 'a')));

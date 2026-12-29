@@ -50,7 +50,7 @@ inline QWidget *deviceView(Device *device)
     ask->addWidget(intent,1);
     ask->addWidget(parse);
     layout->addLayout(ask);
-    auto *note=new QLabel("模型只提出开关建议，确认后才执行。可在聊天框直接输入「打开设备」「关闭设备」「设备状态」。");
+    auto *note=new QLabel("模型建议需确认。聊天口令为「打开设备 ID」「关闭设备 ID」「设备状态 ID」，单节点可省略 ID。");
     note->setWordWrap(true);
     note->setObjectName("small");
     layout->addWidget(note);
@@ -91,7 +91,7 @@ inline QWidget *deviceView(Device *device)
             return;
         }
         const bool target=action=="ON";
-        if (QMessageBox::question(page,"确认设备操作",target?"打开设备？":"关闭设备？",
+        if (QMessageBox::question(page,"确认设备操作",QString(target ? "打开设备 %1？" : "关闭设备 %1？").arg(QString::fromLatin1(device->id())),
             QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes) {
             receipt->setText("已确认操作");
             device->request(target);
