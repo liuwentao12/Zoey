@@ -42,6 +42,11 @@ private slots:
         controller.handleReply("这是一次本机采样。可以在模型推理时再次采样，对比内存使用率和系统负载。");
         QVERIFY(window.findChild<QPushButton *>("copyButton"));
         capture("chat");
+        auto *user = window.findChild<QLabel *>("user");
+        auto *answer = window.findChild<QLabel *>("answer");
+        QVERIFY(user && answer);
+        QVERIFY(user->width()>=350);
+        QVERIFY(answer->width()>450);
         clear->click();
         QVERIFY(!window.findChild<QPushButton *>("copyButton"));
         window.resize(800,540);

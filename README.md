@@ -91,6 +91,16 @@ MainWindow → AppController → AiClient → llama-server
              ESP32     Sentinel    Other Nodes
 ```
 
+## Zoey 桌面助手
+
+进入「AI 助手」后按 Enter 发送问题，可选中消息文本或点击回复旁的复制按钮。左侧保留本机读数，切换到「网关监控」不会中断推理或清空输入。「新对话」会清空聊天记录和草稿。
+
+每个趋势图保留最近 60 次读数，独立缩放，缺失值处断开。分析操作发送界面显示的最新快照，时间以快照为准，不包含整条曲线。截图测试使用测试控制器模拟模型就绪和回复，数值来自运行测试的主机。
+
+- [窗口与交互逻辑](src/ui/mainwindow.cpp) 通过 Qt 信号连接 AppController，使用 QStackedWidget 切换视图。
+- [视觉组件](src/ui/visuals.h) 用 QPainter 绘制标识、图标和曲线，无需额外图标字体。
+- [界面主题](src/ui/theme.h) 集中管理 QSS 样式。
+
 ## 网关实机演示
 
 在开发板图形桌面的仓库根目录运行 `bash demo.sh`，脚本依次构建 Debug、运行测试、启动窗口。
@@ -98,7 +108,7 @@ Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev。模型路径�
 服务使用 `-hf`，首次运行需准备好权重和网络。若端口 8080 已占用，请先确认原服务的用途。
 
 1. 核对面板时间每两秒更新。最高温区来自可读取的 /sys/class/thermal/thermal_zone*，可能是 GPU 或 SoC。内存为 1 − MemAvailable/MemTotal，根分区按已用与普通用户可用空间计算，1 分钟平均负载不是百分比。缺失指标显示不可用。
-2. 等待“模型已就绪”，点击“分析网关状态”。对话区记录点击时的快照，面板继续刷新。可用 `free -m`、`df -h /`、`cat /proc/loadavg` 交叉核对。
+2. 等待“模型已就绪”，点击“分析网关状态”。对话区记录面板最新快照，面板继续刷新。可用 `free -m`、`df -h /`、`cat /proc/loadavg` 交叉核对。
 3. 追问“刚才的内存使用率是多少？”，再点击“新对话”清空。若需比较两次，请再次点击分析后再追问。模型只收到点击时的读数和保留的会话历史，无法实时读取硬件或执行控制。
 
 ## Features

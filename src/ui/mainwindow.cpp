@@ -67,15 +67,21 @@ void addMessage(QVBoxLayout *list, const QString &text, const QString &role)
     content->setMinimumWidth(1);
     if (role=="user") {
         line->addStretch();
-        content->setMaximumWidth(480);
+        const QFontMetrics font(content->font());
+        int longest=0;
+        for (const auto &part : text.split('\n'))
+            longest=qMax(longest,font.horizontalAdvance(part));
+        content->setFixedWidth(qBound(52,longest+44,410));
     } else {
         auto *avatar = label({});
+        avatar->setFixedWidth(30);
         avatar->setPixmap(ui::emblem(26));
         line->addWidget(avatar,0,Qt::AlignTop);
     }
-    line->addWidget(content);
+    line->addWidget(content,role=="user" ? 0 : 1);
     if (role=="answer") {
         auto *copy = button({},"copyButton",Icon::Copy);
+        copy->setFixedSize(42,38);
         copy->setToolTip("复制回复");
         copy->setAccessibleName("复制回复");
         QObject::connect(copy,&QPushButton::clicked,row,[text] { QApplication::clipboard()->setText(text); });
@@ -306,7 +312,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     connect(&controller,&AppController::messageAccepted,this,[=](const QString &text) {
         active(true);
         if (input->text().trimmed()==text) input->clear();
-        addMessage(list,text.startsWith(snapshot->text()) ? text.section('\n',0,1) : text,"user");
+        addMessage(list,text.startsWith(snapshot->text()+"\n仅根据") ? text.section('\n',0,1) : text,"user");
     });
     connect(&controller,&AppController::replyReceived,this,[=](const QString &text) {
         active(true);
