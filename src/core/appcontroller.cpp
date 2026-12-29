@@ -142,6 +142,10 @@ void AppController::newConversation()
 void AppController::restoreConversation(const ChatMessages &messages)
 {
     if (m_busy || messages.size()%2) return;
+    for (int i=0;i<messages.size();i+=2) {
+        if (messages.at(i).role!=ChatMessage::Role::User ||
+            messages.at(i+1).role!=ChatMessage::Role::Assistant) return;
+    }
     m_history=messages;
     trimHistory();
 }

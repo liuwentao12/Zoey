@@ -1,3 +1,5 @@
+#include "core/archive.h"
+#include "ui/markdown.h"
 #include <QTemporaryDir>
 #include <QSettings>
 #include <QCheckBox>
@@ -22,6 +24,33 @@ class MainWindowTest : public QObject
     QTemporaryDir settingsDir;
 
 private slots:
+    void boundedArchive()
+    {
+        zoey::Archive db(nullptr);
+        db.setEnabled(true);
+        for (int i=0;i<51;++i) QVERIFY(db.append(QString::number(i),"ok"));
+        QCOMPARE(db.count(),1);
+        const auto messages=db.open(0);
+        QCOMPARE(messages.size(),100);
+        QCOMPARE(messages.first().content,QStringLiteral("1"));
+        db.reset();
+        QVERIFY(db.append("second","reply"));
+        QCOMPARE(db.count(),2);
+        QVERIFY(db.remove(0));
+        QCOMPARE(db.count(),1);
+        db.setEnabled(false);
+        QVERIFY(db.append("ignored","ignored"));
+        QCOMPARE(db.count(),1);
+        QVERIFY(db.remove(0));
+        QCOMPARE(db.count(),0);
+    }
+
+    void replyDoesNotEmbedResources()
+    {
+        zoey::ui::ReplyDocument doc;
+        const auto html=doc.render("![test](file:///unavailable.png) <img src='file:///invalid.png'>");
+        QVERIFY(!html.contains("<img",Qt::CaseInsensitive));
+    }
     void initTestCase()
     {
         QCoreApplication::setOrganizationName("ZoeyTests");

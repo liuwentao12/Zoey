@@ -93,6 +93,8 @@ MainWindow → AppController → AiClient → llama-server
 
 ## Zoey 桌面助手
 
+右上角切换深浅主题，下次启动时自动恢复。助手回复支持 Markdown 列表、强调和代码，复制按钮保留原文。侧边栏「历史会话」可开启本机保存、继续旧会话或删除单条记录。历史仅保存成功问答，草稿与失败请求不会写入。
+
 ![Zoey 主界面](docs/ui/home.png)
 
 [对话预览](docs/ui/chat.png) · [网关监控预览](docs/ui/gateway.png) · Qt 离屏测试截图，非 RK3588 实测。

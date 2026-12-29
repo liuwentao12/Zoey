@@ -24,7 +24,7 @@ public:
     QString summary(int i) const {
         const auto s=sessions.at(i).toObject();
         const auto turns=s.value("turns").toArray();
-        return turns.first().toString().simplified().left(34)+"\n"+
+        return turns.at(0).toString().simplified().left(34)+"\n"+
             s.value("updated").toString()+QStringLiteral("   ·   %1 轮").arg(turns.size()/2);
     }
     void reset() { active.clear(); }
