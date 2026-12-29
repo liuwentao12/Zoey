@@ -1,7 +1,7 @@
 name: Gateway checks
 on:
   push:
-    branches: [feat/gateway-telemetry, feat/zoey-assistant-ui, feat/zoey-sessions]
+    branches: [feat/gateway-telemetry, feat/zoey-assistant-ui, feat/zoey-sessions, feat/mqtt-lamp]
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: sudo apt-get update && sudo apt-get install -y qtbase5-dev fonts-noto-cjk
+      - run: sudo apt-get update && sudo apt-get install -y qtbase5-dev fonts-noto-cjk libmosquitto-dev mosquitto python3-paho-mqtt
       - run: cmake --preset debug
       - run: cmake --build --preset debug --parallel 2
       - run: mkdir -p /tmp/previews && ZOEY_PREVIEW=/tmp/previews ctest --preset debug
@@ -21,3 +21,15 @@ jobs:
           name: zoey-ui
           path: /tmp/previews/*.png
           retention-days: 7
+  esp32c3:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    container: espressif/idf:v5.4.2
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        working-directory: firmware/lamp
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py set-target esp32c3
+          idf.py build

@@ -9,6 +9,7 @@ add_executable(tst_mainwindow
 )
 target_link_libraries(tst_mainwindow PRIVATE
     zoey_core
+    zoey_devices zoey_ai
     Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::Test
 )
