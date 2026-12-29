@@ -64,7 +64,7 @@ inline QIcon icon(Icon id, QColor ink = QColor("#24544e"))
 class Trend : public QWidget
 {
 public:
-    Trend() { setMinimumHeight(38); }
+    Trend() { setMinimumHeight(24); }
     void add(std::optional<double> value)
     {
         samples.push_back(value);

@@ -22,4 +22,5 @@ jobs:
           path: /tmp/previews/*.png
           retention-days: 7
 
+        if: always()
       - run: for f in /tmp/previews/*.png; do echo "preview=$f"; base64 "$f"; echo "end-preview"; done

@@ -105,7 +105,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     shell->addWidget(rail);
     auto *side = new QVBoxLayout(rail);
     side->setContentsMargins(16,24,16,22);
-    side->setSpacing(10);
+    side->setSpacing(7);
     auto *brand = new QHBoxLayout;
     auto *mark = label({});
     mark->setPixmap(ui::emblem(32));
@@ -142,7 +142,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
 
     auto *main = new QVBoxLayout;
     shell->addLayout(main,1);
-    main->setContentsMargins(24,20,24,16);
+    main->setContentsMargins(24,14,24,12);
     auto *top = new QHBoxLayout;
     const auto model = ModelConfig{}.modelId.section('/',-1).section("-GGUF",0,0);
     top->addWidget(label(model,"heading"));
@@ -153,15 +153,17 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     top->addWidget(status);
     main->addLayout(top);
     auto *pages = new QStackedWidget;
+    pages->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
+    setMinimumSize(780,520);
     main->addWidget(pages,1);
     auto *chat = new QWidget;
     pages->addWidget(chat);
     auto *body = new QVBoxLayout(chat);
     body->setContentsMargins(8,12,8,0);
-    body->setSpacing(14);
+    body->setSpacing(10);
     auto *welcome = new QWidget;
     auto *intro = new QVBoxLayout(welcome);
-    intro->setSpacing(12);
+    intro->setSpacing(8);
     intro->addStretch();
     auto *logo = label({});
     logo->setPixmap(ui::emblem(68));
@@ -219,17 +221,19 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     auto *gateway = new QWidget;
     pages->addWidget(gateway);
     auto *panel = new QVBoxLayout(gateway);
-    panel->setSpacing(14);
+    panel->setSpacing(8);
+    panel->setContentsMargins(6,0,6,0);
     panel->addWidget(label("网关监控","hero"));
     panel->addWidget(label("本机数据  ·  每 2 秒采样  ·  最近 2 分钟相对趋势"));
     auto *grid = new QGridLayout;
-    grid->setSpacing(12);
+    grid->setSpacing(8);
     int index=0;
     for (const auto &m : metrics) {
         auto *card = new QWidget;
         card->setObjectName("card");
         auto *col = new QVBoxLayout(card);
-        col->setContentsMargins(16,12,16,12);
+        col->setContentsMargins(16,8,16,8);
+        col->setSpacing(3);
         col->addWidget(label(m.name));
         col->addWidget(m.value);
         col->addWidget(m.trend,1);
