@@ -21,7 +21,7 @@ struct ModelRuntime {
     QString id;
     ModelProfile profile;
     int requests = 0;
-    bool managed = false, ready = false;
+    bool benchmarking = false, managed = false, ready = false;
 };
 
 struct ModelConfig

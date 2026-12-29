@@ -1,6 +1,7 @@
 #pragma once
 #include "ai/modelservice.h"
 #include "downloads.h"
+#include "benchmarkview.h"
 #include <QComboBox>
 #include <QTimer>
 #include <QSpinBox>
@@ -116,6 +117,7 @@ inline QWidget *modelPanel(ModelService *service,QComboBox *selector)
     scan();
     sync();
     downloads(box,service,files,[=]{ scan(); sync(); });
+    benchmarkView(box,service);
     box->addStretch();
     return scroll;
 }
