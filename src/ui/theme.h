@@ -18,7 +18,7 @@ QWidget#root { background:#fcfdfc; }
 #answer { padding:6px 0; }
 #error { color:#a33725; background:#fff0eb; padding:10px; border-radius:10px; }
 QPushButton { border:none; background:transparent; padding:9px 12px; border-radius:10px; }
-QPushButton#nav, QPushButton#deviceButton, QPushButton#historyButton, QPushButton#gatewayButton { text-align:left; padding:9px; }
+QPushButton#showcaseButton, QPushButton#modelButton, QPushButton#nav, QPushButton#deviceButton, QPushButton#historyButton, QPushButton#gatewayButton { text-align:left; padding:9px; }
 QPushButton:hover { background:#e1ebe7; }
 QPushButton:checked { background:#d5e9e2; color:#0c5b4d; font-weight:600; }
 QPushButton#newConversationButton, QPushButton#analysisButton, QPushButton#sendButton {
@@ -26,7 +26,7 @@ QPushButton#newConversationButton, QPushButton#analysisButton, QPushButton#sendB
 QPushButton#newConversationButton:hover, QPushButton#analysisButton:hover, QPushButton#sendButton:hover { background:#09574b; }
 QPushButton#sendButton { border-radius:19px; padding:0; }
 QPushButton#sendButton:disabled, QPushButton#analysisButton:disabled, QPushButton#newConversationButton:disabled { background:#a6bbb5; }
-QPushButton#lampOn, QPushButton#lampOff, QPushButton#chip { border:1px solid #dce6e2; border-radius:17px; font-size:13px; padding:8px 13px; }
+QPushButton#deviceOn, QPushButton#deviceOff, QPushButton#chip { border:1px solid #dce6e2; border-radius:17px; font-size:13px; padding:8px 13px; }
 QPushButton:disabled { color:#81918e; }
 QPushButton:focus { border:1px solid #54aa94; }
 QLineEdit { background:white; border:none; font-size:16px; padding:6px; selection-background-color:#167462; }
@@ -37,6 +37,9 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
 QListWidget { background:transparent; border:none; outline:0; }
 QListWidget::item { padding:12px; border-radius:10px; }
 QListWidget::item:selected { background:#d5e9e2; color:#16574b; }
+#demoAction { color:white; background:#116f60; font-weight:600; border-radius:12px; padding:12px 22px; }
+#demoAction:hover { background:#128373; }
+#demoAction:disabled { background:#a6bbb5; }
 QCheckBox { spacing:9px; }
 )qss";
 inline QString style(bool dark)

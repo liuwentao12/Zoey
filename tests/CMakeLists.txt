@@ -58,3 +58,8 @@ if(DEFINED ENV{ZOEY_INTEGRATION})
     add_test(NAME automation_link COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_automation> linked)
     set_tests_properties(automation_link PROPERTIES ENVIRONMENT "ZOEY_VIRTUAL_IDS=alpha,beta" TIMEOUT 40)
 endif()
+
+if(DEFINED ENV{ZOEY_INTEGRATION})
+    add_test(NAME showcase_ui COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_mainwindow> showcase)
+    set_tests_properties(showcase_ui PROPERTIES ENVIRONMENT "ZOEY_SHOWCASE=1;ZOEY_DEVICE_IDS=alpha,beta;QT_QPA_PLATFORM=offscreen" TIMEOUT 35)
+endif()

@@ -50,6 +50,9 @@ int main(int argc, char *argv[])
     window.show();
 
     // 等事件循环开始后再启动进程，使窗口能先显示并异步接收加载状态。
-    QTimer::singleShot(0, &modelService, &zoey::ModelService::start);
+    if (qEnvironmentVariableIsSet("ZOEY_SHOWCASE") && qEnvironmentVariableIsSet("ZOEY_SIMULATED"))
+        controller.setStatus("演示模式 · 模型未加载");
+    else
+        QTimer::singleShot(0, &modelService, &zoey::ModelService::start);
     return app.exec();
 }
