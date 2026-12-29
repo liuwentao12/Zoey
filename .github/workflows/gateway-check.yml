@@ -1,0 +1,18 @@
+name: Gateway checks
+on:
+  push:
+    branches: [feat/gateway-telemetry]
+permissions:
+  contents: read
+jobs:
+  qt5:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y qtbase5-dev
+      - run: cmake --preset debug
+      - run: cmake --build --preset debug --parallel 2
+      - run: ctest --preset debug

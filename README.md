@@ -6,6 +6,8 @@ Zoey is a desktop application for exploring **on-device AI** on ARM Linux boards
 
 ## What works today
 
+- Live Linux host telemetry and on-demand local AI analysis of timestamped snapshots
+
 - Qt desktop interface and asynchronous, multi-turn HTTP chat with a local model
 - `ModelService` process management for starting, monitoring, and stopping `llama-server`
 - CMake Debug/Release build presets, module architecture documentation, and a test scaffold
@@ -88,6 +90,16 @@ MainWindow → AppController → AiClient → llama-server
                 ▼          ▼          ▼
              ESP32     Sentinel    Other Nodes
 ```
+
+## 网关实机演示
+
+在开发板图形桌面的仓库根目录运行 `bash demo.sh`，脚本依次构建 Debug、运行测试、启动窗口。
+Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev。模型路径和缓存要求见[配置说明](config/README.md)。
+服务使用 `-hf`，首次运行需准备好权重和网络。若端口 8080 已占用，请先确认原服务的用途。
+
+1. 核对面板时间每两秒更新。最高温区来自可读取的 /sys/class/thermal/thermal_zone*，可能是 GPU 或 SoC。内存为 1 − MemAvailable/MemTotal，根分区按已用与普通用户可用空间计算，1 分钟平均负载不是百分比。缺失指标显示不可用。
+2. 等待“模型已就绪”，点击“分析网关状态”。对话区记录点击时的快照，面板继续刷新。可用 `free -m`、`df -h /`、`cat /proc/loadavg` 交叉核对。
+3. 追问“刚才的内存使用率是多少？”，再点击“新对话”清空。若需比较两次，请再次点击分析后再追问。模型只收到点击时的读数和保留的会话历史，无法实时读取硬件或执行控制。
 
 ## Features
 

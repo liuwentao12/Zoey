@@ -1,4 +1,6 @@
 add_library(zoey_core STATIC
+    telemetry.cpp
+    telemetry.h
     appcontroller.cpp
     appcontroller.h
     ../common/chatmessage.h
