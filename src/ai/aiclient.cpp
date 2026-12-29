@@ -40,6 +40,7 @@ void AiClient::requestTool(const QString &instruction, const QString &prompt, co
 void AiClient::post(const QJsonObject &body, bool tools)
 {
     auto &rt = *m_config.runtime;
+    if (rt.benchmarking) { emit errorOccurred("模型测速中，请稍后再试"); return; }
     if (rt.managed && (!rt.ready || (tools && !rt.profile.tools))) {
         emit errorOccurred(rt.ready ? "当前模型未启用工具" : "模型尚未就绪");
         return;

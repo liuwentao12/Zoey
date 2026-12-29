@@ -1,11 +1,25 @@
 #include "ai/modelservice.h"
 #include <QtTest>
 #include "ai/modelstore.h"
+#include "ai/benchmark.h"
 #include <QTcpServer>
 
 class Models : public QObject {
     Q_OBJECT
 private slots:
+    void streamTiming() {
+        zoey::benchmark::Sample sample;
+        sample.feed("data: {\"content\":\"\"}\r\n\ndata: {\"cont",5);
+        QCOMPARE(sample.first,qint64(-1));
+        sample.feed("ent\":\"Hi\"}\n\n",42);
+        sample.feed("data: {\"stop\":true,\"timings\":{\"predicted_per_second\":7.5}}\n",300);
+        QCOMPARE(sample.first,qint64(42));
+        QCOMPARE(sample.rate,7.5);
+        QVERIFY(sample.done && !sample.malformed);
+        QVERIFY(zoey::benchmark::rss(QCoreApplication::applicationPid())>0);
+        sample.feed("data: bad\n",350);
+        QVERIFY(sample.malformed);
+    }
     void downloads() {
         using namespace zoey::store;
         QCOMPARE(fileName(QUrl("https://example.org/a.gguf?download=1")),QString("a.gguf"));
