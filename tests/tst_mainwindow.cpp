@@ -1,3 +1,8 @@
+#include <QTemporaryDir>
+#include <QSettings>
+#include <QCheckBox>
+#include <QClipboard>
+#include <QListWidget>
 #include "core/appcontroller.h"
 #include "ui/mainwindow.h"
 
@@ -14,8 +19,59 @@
 class MainWindowTest : public QObject
 {
     Q_OBJECT
+    QTemporaryDir settingsDir;
 
 private slots:
+    void initTestCase()
+    {
+        QCoreApplication::setOrganizationName("ZoeyTests");
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settingsDir.path());
+    }
+    void init() { QSettings().clear(); }
+
+    void restoreSessionAndTheme()
+    {
+        const QString reply="**建议**\n\n- 读取负载\n- 执行 `free -m`";
+        {
+            zoey::AppController c;
+            zoey::MainWindow w(c);
+            auto *save=w.findChild<QCheckBox *>();
+            QVERIFY(save && !save->isChecked());
+            c.sendMessage("私人消息");
+            c.handleReply("好的");
+            w.findChild<QPushButton *>("historyButton")->click();
+            QCOMPARE(w.findChild<QListWidget *>()->count(),0);
+            save->click();
+            c.newConversation();
+            w.findChild<QPushButton *>("themeButton")->click();
+            c.sendMessage("网关负载怎么看？");
+            QVERIFY(!save->isEnabled());
+            c.handleReply(reply);
+            c.sendMessage("不要存");
+            c.handleError("模拟超时");
+        }
+        zoey::AppController c;
+        zoey::MainWindow w(c);
+        w.show();
+        QCOMPARE(w.findChild<QPushButton *>("themeButton")->text(),QString("浅色模式"));
+        w.findChild<QPushButton *>("historyButton")->click();
+        QCOMPARE(w.findChild<QListWidget *>()->count(),1);
+        w.findChild<QPushButton *>("resumeButton")->click();
+        auto *answer=w.findChild<QLabel *>("answer");
+        QVERIFY(answer && answer->textFormat()==Qt::RichText);
+        QVERIFY(!answer->text().contains("**建议**"));
+        w.findChild<QPushButton *>("copyButton")->click();
+        QCOMPARE(QApplication::clipboard()->text(),reply);
+        QApplication::processEvents();
+        const QString dir=qEnvironmentVariable("ZOEY_PREVIEW");
+        if (!dir.isEmpty()) QVERIFY(w.grab().save(dir+"/dark.png"));
+        QSignalSpy spy(&c,&zoey::AppController::messageRequested);
+        c.sendMessage("解释第二条");
+        const auto messages=spy.first().first().value<zoey::ChatMessages>();
+        QCOMPARE(messages.size(),3);
+        QCOMPARE(messages.at(1).content,reply);
+    }
     void navigateAndReset()
     {
         zoey::AppController controller;

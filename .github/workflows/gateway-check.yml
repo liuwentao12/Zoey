@@ -1,7 +1,7 @@
 name: Gateway checks
 on:
   push:
-    branches: [feat/gateway-telemetry, feat/zoey-assistant-ui]
+    branches: [feat/gateway-telemetry, feat/zoey-assistant-ui, feat/zoey-sessions]
 permissions:
   contents: read
 jobs:
@@ -21,4 +21,4 @@ jobs:
           name: zoey-ui
           path: /tmp/previews/*.png
           retention-days: 7
-
+      - run: echo DARKPNG && base64 /tmp/previews/dark.png && echo ENDDARK

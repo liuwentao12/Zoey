@@ -1,3 +1,9 @@
+#include "core/archive.h"
+#include "markdown.h"
+#include <QCheckBox>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QSettings>
 #include <QVariant>
 #include "mainwindow.h"
 #include "theme.h"
@@ -80,7 +86,12 @@ void addMessage(QVBoxLayout *list, const QString &text, const QString &role)
     }
     line->addWidget(content,role=="user" ? 0 : 1);
     if (role=="answer") {
+        ui::ReplyDocument doc;
+        content->setTextFormat(Qt::RichText);
+        content->setText(doc.render(text));
+        content->setOpenExternalLinks(false);
         auto *copy = button({},"copyButton",Icon::Copy);
+        copy->setIcon(ui::icon(Icon::Copy,QColor("#519b8c")));
         copy->setFixedSize(42,38);
         copy->setToolTip("复制回复");
         copy->setAccessibleName("复制回复");
@@ -119,15 +130,16 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     brand->addWidget(label("Zoey","brand"));
     brand->addStretch();
     side->addLayout(brand);
-    side->addSpacing(16);
+    side->addSpacing(8);
     auto *clear = button("  新对话","newConversationButton",Icon::Plus,true);
     clear->setToolTip("清空当前会话和草稿");
     side->addWidget(clear);
-    side->addSpacing(12);
+    side->addSpacing(4);
     auto *chatNav = button("  AI 助手","nav",Icon::Chat);
     auto *monitor = button("  网关监控","gatewayButton",Icon::Monitor);
+    auto *history = button("  历史会话","historyButton",Icon::History);
     auto *group = new QButtonGroup(this);
-    for (auto *b : {chatNav,monitor}) {
+    for (auto *b : {chatNav,monitor,history}) {
         b->setCheckable(true);
         group->addButton(b);
         side->addWidget(b);
@@ -157,6 +169,26 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     auto *status = label({},"statusLabel");
     status->setWordWrap(true);
     top->addWidget(status);
+    auto *toggle = new QPushButton;
+    toggle->setObjectName("themeButton");
+    toggle->setCursor(Qt::PointingHandCursor);
+    top->addWidget(toggle);
+    const auto applyTheme = [=](bool dark) {
+        root->setStyleSheet(QString::fromUtf8(ui::theme)+(dark ? QString::fromUtf8(ui::dark) : QString()));
+        toggle->setText(dark ? "浅色模式" : "深色模式");
+        const QColor ink(dark ? "#a7e6d6" : "#24544e");
+        chatNav->setIcon(ui::icon(Icon::Chat,ink));
+        monitor->setIcon(ui::icon(Icon::Monitor,ink));
+        history->setIcon(ui::icon(Icon::History,ink));
+        for (auto *copy : root->findChildren<QPushButton *>("copyButton"))
+            copy->setIcon(ui::icon(Icon::Copy,ink));
+    };
+    connect(toggle,&QPushButton::clicked,this,[=] {
+        QSettings settings;
+        const bool dark=!settings.value("ui/dark",false).toBool();
+        settings.setValue("ui/dark",dark);
+        applyTheme(dark);
+    });
     main->addLayout(top);
     auto *pages = new QStackedWidget;
     pages->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
@@ -216,16 +248,52 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     auto *quick = button(" 分析网关状态","chip",Icon::Pulse);
     auto *inspect = button(" 查看实时指标","chip",Icon::Monitor);
     actions->addStretch();
+    quick->setIcon(ui::icon(Icon::Pulse,QColor("#519b8c")));
+    inspect->setIcon(ui::icon(Icon::Monitor,QColor("#519b8c")));
     actions->addWidget(quick);
     actions->addWidget(inspect);
     actions->addStretch();
     body->addLayout(actions);
     auto *space = new QWidget;
     body->addWidget(space,1);
-    body->addWidget(label("本次对话仅保留在当前会话中"),0,Qt::AlignCenter);
+    auto *hint = label({});
+    body->addWidget(hint,0,Qt::AlignCenter);
 
     auto *gateway = new QWidget;
     pages->addWidget(gateway);
+    auto *archive = new Archive(this);
+    auto *library = new QWidget;
+    pages->addWidget(library);
+    auto *libraryLayout = new QVBoxLayout(library);
+    libraryLayout->setSpacing(12);
+    libraryLayout->addWidget(label("历史会话","hero"));
+    auto *save = new QCheckBox("在此设备保存后续对话");
+    save->setChecked(archive->enabled());
+    libraryLayout->addWidget(save);
+    auto *notice = label("本地明文保存最近 30 个会话，每个最多 50 轮。关闭后已有记录仍可查看。");
+    notice->setWordWrap(true);
+    libraryLayout->addWidget(notice);
+    auto *entries = new QListWidget;
+    entries->setObjectName("sessions");
+    libraryLayout->addWidget(entries,1);
+    auto *empty = label("暂无记录。开启保存后，成功的问答会显示在这里。");
+    empty->setWordWrap(true);
+    libraryLayout->addWidget(empty,1,Qt::AlignCenter);
+    auto *controls = new QHBoxLayout;
+    auto *remove = new QPushButton("删除记录");
+    auto *resume = new QPushButton("继续对话");
+    resume->setObjectName("resumeButton");
+    controls->addWidget(remove);
+    controls->addStretch();
+    controls->addWidget(resume);
+    libraryLayout->addLayout(controls);
+    const auto populate = [=] {
+        entries->clear();
+        for (int i=0;i<archive->count();++i) entries->addItem(archive->summary(i));
+        empty->setVisible(!archive->count());
+        entries->setVisible(archive->count()>0);
+        if (archive->count()) entries->setCurrentRow(0);
+    };
     auto *panel = new QVBoxLayout(gateway);
     panel->setSpacing(8);
     panel->setContentsMargins(6,0,6,0);
@@ -286,6 +354,9 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
         status->setStyleSheet(ready ? "color:#116f60; background:#e6f4ec; padding:6px 12px; border-radius:12px; font-size:13px;"
                                     : "color:#88531e; background:#fff2dc; padding:6px 12px; border-radius:12px; font-size:13px;");
         clear->setEnabled(idle);
+        resume->setEnabled(idle && entries->currentRow()>=0);
+        remove->setEnabled(idle && entries->currentRow()>=0);
+        save->setEnabled(idle);
         send->setEnabled(idle && !input->text().trimmed().isEmpty());
         for (auto *b : {analysis,quick}) b->setEnabled(idle && ready);
     };
@@ -332,6 +403,49 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
         active(false);
         showChat();
     });
+    const auto updateHint = [=] {
+        hint->setText(archive->enabled() ? "已开启本机历史记录" : "历史保存已关闭");
+    };
+    connect(entries,&QListWidget::currentRowChanged,this,sync);
+    connect(history,&QPushButton::clicked,this,[=] {
+        populate();
+        pages->setCurrentWidget(library);
+    });
+    connect(save,&QCheckBox::toggled,this,[=](bool on) {
+        archive->setEnabled(on);
+        updateHint();
+    });
+    connect(&controller,&AppController::conversationCleared,this,[=] { archive->reset(); });
+    connect(&controller,&AppController::turnCompleted,this,[=](const QString &q,const QString &a) {
+        if (!archive->append(q,a)) hint->setText("记录写入失败，请检查本机存储权限");
+        if (pages->currentWidget()==library) populate();
+    });
+    connect(remove,&QPushButton::clicked,this,[=] {
+        const auto row=entries->currentRow();
+        if (row<0 || QMessageBox::question(this,"删除记录","删除此条本机历史记录？此操作无法撤销。",
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        if (!archive->remove(row)) QMessageBox::warning(this,"删除失败","请检查存储权限。");
+        populate();
+    });
+    connect(entries,&QListWidget::itemActivated,resume,&QPushButton::click);
+    connect(resume,&QPushButton::clicked,this,[=,&controller] {
+        const int row=entries->currentRow();
+        if (row<0 || controller.isBusy()) return;
+        if ((!input->text().isEmpty() || list->count()) &&
+            QMessageBox::question(this,"切换会话","切换将清空当前窗口及草稿。继续吗？",
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        controller.newConversation();
+        const auto messages=archive->open(row);
+        controller.restoreConversation(messages);
+        for (const auto &m : messages) {
+            const bool user=m.role==ChatMessage::Role::User;
+            const bool snapshotMessage=user && m.content.startsWith("网关快照  ") && m.content.contains("\n仅根据这次采样");
+            addMessage(list,snapshotMessage ? m.content.section('\n',0,1) : m.content,user?"user":"answer");
+        }
+        active(!messages.isEmpty());
+    });
+    updateHint();
+    applyTheme(QSettings().value("ui/dark",false).toBool());
     sync();
     showChat();
 }

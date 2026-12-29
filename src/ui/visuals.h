@@ -28,7 +28,7 @@ inline QPixmap emblem(int size)
     return pix;
 }
 
-enum class Icon { Chat, Monitor, Plus, Send, Pulse, Copy };
+enum class Icon { Chat, Monitor, Plus, Send, Pulse, History, Copy };
 inline QIcon icon(Icon id, QColor ink = QColor("#24544e"))
 {
     QPixmap pix(44,44);
@@ -53,6 +53,9 @@ inline QIcon icon(Icon id, QColor ink = QColor("#24544e"))
     case Icon::Pulse:
         path.moveTo(1,11); path.lineTo(6,11); path.lineTo(9,4);
         path.lineTo(13,18); path.lineTo(16,11); path.lineTo(21,11); break;
+    case Icon::History:
+        p.drawEllipse(QRectF(2,2,18,18));
+        p.drawLine(11,6,11,11); p.drawLine(11,11,15,13); break;
     case Icon::Copy:
         p.drawRoundedRect(QRectF(8,8,11,12),2,2);
         path.moveTo(5,15); path.lineTo(3,15); path.lineTo(3,3); path.lineTo(14,3); path.lineTo(14,5); break;
