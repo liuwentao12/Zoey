@@ -1,10 +1,30 @@
 #include "ai/modelservice.h"
 #include <QtTest>
+#include "ai/modelstore.h"
 #include <QTcpServer>
 
 class Models : public QObject {
     Q_OBJECT
 private slots:
+    void downloads() {
+        using namespace zoey::store;
+        QCOMPARE(fileName(QUrl("https://example.org/a.gguf?download=1")),QString("a.gguf"));
+        QVERIFY(fileName(QUrl("http://example.org/b.gguf")).isEmpty());
+        QVERIFY(fileName(QUrl("https://example.org/a%2Fb.gguf")).isEmpty());
+        QTemporaryDir folder;
+        const auto path = folder.filePath("a.gguf");
+        QTemporaryFile temp(folder.filePath("part-XXXXXX"));
+        QVERIFY(temp.open());
+        temp.write("GGUF");
+        QVERIFY(!publish(temp,path,24));
+        temp.write(QByteArray(20,'x'));
+        QVERIFY(!publish(temp,path,25));
+        QVERIFY(publish(temp,path,24));
+        QTemporaryFile other(folder.filePath("part-XXXXXX"));
+        QVERIFY(other.open());
+        other.write("GGUF"+QByteArray(20,'b'));
+        QVERIFY(!publish(other,path,24));
+    }
     void switchModels() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
