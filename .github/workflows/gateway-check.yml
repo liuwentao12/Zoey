@@ -1,7 +1,7 @@
 name: Gateway checks
 on:
   push:
-    branches: [feat/gateway-telemetry, feat/zoey-assistant-ui, feat/zoey-sessions, feat/mqtt-lamp]
+    branches: [feat/gateway-telemetry, feat/zoey-assistant-ui, feat/zoey-sessions, feat/mqtt-lamp, master]
 permissions:
   contents: read
 jobs:

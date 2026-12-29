@@ -402,7 +402,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
             return;
         }
         send->setProperty("lampPending",true);
-        addMessage(list,source+"正在等待设备确认…","answer");
+        addMessage(list,source+"已请求设备操作","answer");
         lamp->request(text=="打开台灯");
     });
     connect(lamp,&Lamp::result,this,[=](bool ok,const QString &message) {
