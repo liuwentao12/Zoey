@@ -19,7 +19,10 @@ printf 'listener %s 127.0.0.1\nallow_anonymous true\n' "$ZOEY_MQTT_PORT" > "$dir
 broker=$!
 sleep 0.4
 kill -0 "$broker" || { cat "$dir/broker.log"; exit 1; }
-ids=${ZOEY_VIRTUAL_IDS-${ZOEY_DEVICE_IDS-${ZOEY_DEVICE_ID-node-01}}}
+if [[ ! -v ZOEY_DEVICE_IDS && ! -v ZOEY_DEVICE_ID && ! -v ZOEY_VIRTUAL_IDS ]]; then
+    export ZOEY_DEVICE_ID=test-node
+fi
+ids=${ZOEY_VIRTUAL_IDS-${ZOEY_DEVICE_IDS-${ZOEY_DEVICE_ID-}}}
 [[ "$ids" =~ ^[a-zA-Z0-9_-]{1,32}(,[a-zA-Z0-9_-]{1,32}){0,15}$ ]] || { echo "Invalid device IDs" >&2; exit 1; }
 IFS=, read -ra configured <<< "$ids"
 declare -A seen

@@ -17,7 +17,8 @@
 #include "ai/modelconfig.h"
 #include "modelpanel.h"
 #include "rulespage.h"
-#include "showcase.h"
+#include <memory>
+#include <QByteArrayList>
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -146,19 +147,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     auto *monitor = button("  网关监控","gatewayButton",Icon::Monitor);
     auto *history = button("  历史会话","historyButton",Icon::History);
     auto *devices = button("  设备中心","deviceButton",Icon::Pulse);
-    const bool showcase = qEnvironmentVariableIsSet("ZOEY_SHOWCASE") &&
-        qEnvironmentVariableIsSet("ZOEY_SIMULATED") && qgetenv("ZOEY_MQTT_HOST")=="127.0.0.1" &&
-        qgetenv("ZOEY_DEVICE_IDS")=="alpha,beta";
-    auto *live = button("  联动演示","showcaseButton",Icon::Pulse);
     auto *group = new QButtonGroup(this);
-    if (showcase) {
-        live->setCheckable(true);
-        group->addButton(live);
-        side->addWidget(live);
-    } else {
-        live->setParent(rail);
-        live->hide();
-    }
     for (auto *b : {chatNav,devices,monitor,history}) {
         b->setCheckable(true);
         group->addButton(b);
@@ -215,7 +204,6 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         root->setStyleSheet(ui::style(dark));
         toggle->setText(dark ? "浅色模式" : "深色模式");
         const QColor ink(dark ? "#a7e6d6" : "#24544e");
-        live->setIcon(ui::icon(Icon::Pulse,ink));
         models->setIcon(ui::icon(Icon::Monitor,ink));
         chatNav->setIcon(ui::icon(Icon::Chat,ink));
         monitor->setIcon(ui::icon(Icon::Monitor,ink));
@@ -293,6 +281,10 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     inspect->setIcon(ui::icon(Icon::Monitor,QColor("#519b8c")));
     actions->addWidget(quick);
     actions->addWidget(inspect);
+    auto *overview = new QPushButton;
+    overview->setObjectName("deviceOverview");
+    connect(overview,&QPushButton::clicked,devices,&QPushButton::click);
+    actions->addWidget(overview);
     actions->addStretch();
     body->addLayout(actions);
     auto *space = new QWidget;
@@ -305,35 +297,72 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     auto *archive = new Archive(this);
     auto *library = new QWidget;
     pages->addWidget(library);
-    const auto ids = Device::parseIds(qEnvironmentVariableIsSet("ZOEY_DEVICE_IDS")
-        ? qgetenv("ZOEY_DEVICE_IDS") : qEnvironmentVariable("ZOEY_DEVICE_ID","node-01").toUtf8());
-    QList<Device *> nodes;
+    const auto broker = qEnvironmentVariable("ZOEY_MQTT_HOST","127.0.0.1")+":"+
+        qEnvironmentVariable("ZOEY_MQTT_PORT","1883");
+    const QString key = "devices/managed/"+QString::fromLatin1(broker.toUtf8().toHex());
+    const bool env = qEnvironmentVariableIsSet("ZOEY_DEVICE_IDS") || qEnvironmentVariableIsSet("ZOEY_DEVICE_ID");
+    const bool persist = !env && !qEnvironmentVariableIsSet("ZOEY_SIMULATED");
+    const auto config = persist ? QSettings().value(key).toByteArray() :
+        qEnvironmentVariableIsSet("ZOEY_DEVICE_IDS") ? qgetenv("ZOEY_DEVICE_IDS") : qgetenv("ZOEY_DEVICE_ID");
+    auto ids = std::make_shared<QList<QByteArray>>();
+    auto nodes = std::make_shared<QList<Device *>>();
     auto *devicePage = new QTabWidget;
     devicePage->setObjectName("deviceTabs");
-    if (ids.isEmpty())
-        devicePage->addTab(new QLabel("设备配置无效。请检查设备 ID、重复项及数量（1–16）。"), "配置");
-    for (const auto &id : ids) {
-        auto *node = new Device(id, this);
-        nodes.append(node);
+    const QString source=qEnvironmentVariableIsSet("ZOEY_SIMULATED") ? "虚拟设备 · " : "MQTT · ";
+    const auto summary = [=] {
+        int online = 0;
+        for (auto *node : *nodes) if (node->online()) ++online;
+        const int found = overview->property("fresh").toInt();
+        QString text = nodes->isEmpty() ? QString("添加设备") : QString("设备在线 %1/%2").arg(online).arg(nodes->size());
+        if (found) text += QString(" · 发现 %1").arg(found);
+        overview->setText(text);
+    };
+    const auto attach = [=](const QByteArray &id) {
+        auto *node = new Device(id,this);
+        ids->append(id);
+        nodes->append(node);
         const auto name = QString::fromLatin1(id);
-        const int index = devicePage->addTab(ui::deviceView(node,service ? service->config() : ModelConfig{}), name);
+        auto *view = ui::deviceView(node,service ? service->config() : ModelConfig{});
+        const int index = devicePage->insertTab(nodes->size()-1,view,name);
         const auto refresh = [=] {
-            devicePage->setTabText(index, name + (node->online() ? " · 在线" : " · 离线"));
+            devicePage->setTabText(index,name+(node->online() ? " · 在线" : " · 离线"));
+            summary();
         };
-        connect(node, &Device::changed, devicePage, refresh);
-        refresh();
-    }
-    devicePage->addTab(ui::directoryView(ids), "设备目录");
-    devicePage->addTab(ui::rulesPage(nodes,showcase),"自动化");
-    pages->addWidget(devicePage);
-    if (showcase) {
-        auto *demo = ui::showcasePage(nodes.first(),nodes.last(),[=] {
-            devices->click();
-            devicePage->setCurrentIndex(devicePage->count()-1);
+        connect(node,&Device::changed,devicePage,refresh);
+        connect(node,&Device::result,this,[=](bool ok,const QString &message) {
+            if (!node->property("chatPending").toBool()) return;
+            node->setProperty("chatPending",false);
+            addMessage(list,source+name+" · "+message,ok?"answer":"error");
         });
-        pages->addWidget(demo);
-        connect(live,&QPushButton::clicked,this,[=]{ pages->setCurrentWidget(demo); });
-    }
+        refresh();
+    };
+    for (const auto &id : Device::parseIds(config)) attach(id);
+    const auto add = [=](QByteArray id) -> QString {
+        if (!Device::validId(id)) return "请输入 1–32 位字母、数字、短横线或下划线。";
+        if (ids->contains(id)) return "该设备已添加。";
+        if (ids->size()>=16) return "当前最多管理 16 台设备。";
+        attach(id);
+        if (persist) {
+            QByteArrayList saved = *ids;
+            QSettings().setValue(key,saved.join(','));
+        }
+        auto *old = devicePage->widget(devicePage->count()-1);
+        devicePage->removeTab(devicePage->count()-1);
+        delete old;
+        devicePage->addTab(ui::rulesPage(*nodes),"自动化");
+        devicePage->setCurrentIndex(nodes->size()-1);
+        return {};
+    };
+    auto *directory = ui::directoryView(ids,add,[=](int fresh) {
+        overview->setProperty("fresh",fresh);
+        summary();
+    });
+    if (!config.isEmpty() && ids->isEmpty())
+        directory->layout()->addWidget(new QLabel("设备 ID 配置无效，请检查格式、数量和重复项。"));
+    if (env) directory->layout()->addWidget(new QLabel("启动参数指定了设备列表，手动添加仅本次有效。"));
+    devicePage->addTab(directory,"自动发现");
+    devicePage->addTab(ui::rulesPage(*nodes),"自动化");
+    pages->addWidget(devicePage);
     if (service) {
         auto *panel = ui::modelPanel(service,selector);
         pages->addWidget(panel);
@@ -456,7 +485,6 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         space->setVisible(!on);
         scroll->setVisible(on);
     };
-    const QString source=qEnvironmentVariableIsSet("ZOEY_SIMULATED") ? "虚拟设备 · " : "MQTT · ";
     connect(send,&QPushButton::clicked,this,[=,&controller] {
         const auto text=input->text().trimmed();
         static const QRegularExpression command(
@@ -470,12 +498,12 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         input->clear();
         addMessage(list,text,"user");
         const auto id = match.captured(2).toLatin1();
-        const int index = id.isEmpty() && nodes.size() == 1 ? 0 : ids.indexOf(id);
+        const int index = id.isEmpty() && nodes->size() == 1 ? 0 : ids->indexOf(id);
         if (index < 0) {
             addMessage(list,"请指定已配置的设备 ID，未执行操作。","error");
             return;
         }
-        auto *node = nodes.at(index);
+        auto *node = nodes->at(index);
         const auto prefix = source + QString::fromLatin1(node->id()) + " · ";
         if (match.captured(1) == "设备状态" || !node->available()) {
             addMessage(list,prefix+node->description(),"answer");
@@ -485,13 +513,6 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         addMessage(list,prefix+"已请求设备操作","answer");
         node->request(match.captured(1) == "打开设备");
     });
-    for (auto *node : nodes) {
-        connect(node,&Device::result,this,[=](bool ok,const QString &message) {
-            if (!node->property("chatPending").toBool()) return;
-            node->setProperty("chatPending",false);
-            addMessage(list,source+QString::fromLatin1(node->id())+" · "+message,ok?"answer":"error");
-        });
-    }
     connect(&controller,&AppController::messageAccepted,this,[=](const QString &text) {
         active(true);
         if (input->text().trimmed()==text) input->clear();
@@ -507,7 +528,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     });
     connect(clear,&QPushButton::clicked,&controller,&AppController::newConversation);
     connect(&controller,&AppController::conversationCleared,this,[=] {
-        for (auto *node : nodes) node->setProperty("chatPending",false);
+        for (auto *node : *nodes) node->setProperty("chatPending",false);
         while (auto *item=list->takeAt(0)) {
             delete item->widget();
             delete item;
@@ -560,7 +581,6 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     updateHint();
     applyTheme(QSettings().value("ui/dark",false).toBool());
     sync();
-    if (showcase) live->click();
-    else showChat();
+    showChat();
 }
 } // namespace zoey

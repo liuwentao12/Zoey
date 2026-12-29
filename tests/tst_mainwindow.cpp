@@ -28,31 +28,61 @@ class MainWindowTest : public QObject
     QTemporaryDir settingsDir;
 
 private slots:
-    void showcase()
+    void emptyDirectory()
     {
-        if (!qEnvironmentVariableIsSet("ZOEY_SHOWCASE")) QSKIP("requires isolated demo");
+        if (qEnvironmentVariableIsSet("ZOEY_DEVICE_ID") || qEnvironmentVariableIsSet("ZOEY_DEVICE_IDS") ||
+            qEnvironmentVariableIsSet("ZOEY_SIMULATED")) QSKIP("requires clean configuration");
         zoey::AppController controller;
-        controller.setStatus("演示模式 · 模型未加载");
-        zoey::ModelService service(zoey::ModelConfig{});
-        zoey::MainWindow window(controller,nullptr,&service);
-        window.show();
-        auto *go=window.findChild<QPushButton *>("demoAction");
-        auto *result=window.findChild<QLabel *>("demoSummary");
-        auto *nav=window.findChild<QPushButton *>("showcaseButton");
-        QVERIFY(go && result && nav && nav->isChecked());
-        const auto nodes=window.findChildren<zoey::Device *>();
-        QCOMPARE(nodes.size(),2);
-        QTRY_VERIFY_WITH_TIMEOUT(go->isVisible() && go->isEnabled(),10000);
-        for (const bool on : {true,false}) {
-            go->click();
-            QTRY_VERIFY_WITH_TIMEOUT(result->text().contains("联动完成"),7000);
-            for (auto *node : nodes) QCOMPARE(node->powered(),on);
-            if (on && qEnvironmentVariableIsSet("ZOEY_PREVIEW")) {
-                QTest::qWait(350);
-                const auto path=qEnvironmentVariable("ZOEY_PREVIEW")+"/showcase.png";
-                QVERIFY(window.grab().save(path));
-            }
+        {
+            zoey::MainWindow window(controller);
+            window.show();
+            QVERIFY(window.findChildren<zoey::Device *>().isEmpty());
+            auto *overview=window.findChild<QPushButton *>("deviceOverview");
+            auto *tabs=window.findChild<QTabWidget *>("deviceTabs");
+            auto *input=window.findChild<QLineEdit *>("newDeviceId");
+            auto *add=window.findChild<QPushButton *>("addDevice");
+            QVERIFY(overview && tabs && input && add);
+            overview->click();
+            QCOMPARE(tabs->currentIndex(),0);
+            input->setText("bad/id");
+            add->click();
+            QVERIFY(window.findChildren<zoey::Device *>().isEmpty());
+            input->setText("test-id");
+            add->click();
+            QCOMPARE(tabs->count(),3);
+            QCOMPARE(window.findChildren<zoey::Device *>().size(),1);
+            input->setText("test-id");
+            add->click();
+            QCOMPARE(tabs->count(),3);
         }
+        zoey::MainWindow restored(controller);
+        auto *node=restored.findChild<zoey::Device *>();
+        QVERIFY(node);
+        QCOMPARE(node->id(),QByteArray("test-id"));
+    }
+
+    void acceptDiscovered()
+    {
+        if (!qEnvironmentVariableIsSet("ZOEY_ENROLL_TEST")) QSKIP("requires unconfigured broker");
+        zoey::AppController controller;
+        zoey::MainWindow window(controller);
+        window.show();
+        auto *table=window.findChild<QTableWidget *>("discoveredNodes");
+        auto *add=window.findChild<QPushButton *>("addDevice");
+        auto *overview=window.findChild<QPushButton *>("deviceOverview");
+        QVERIFY(table && add && overview);
+        overview->click();
+        QTRY_COMPARE_WITH_TIMEOUT(table->rowCount(),1,10000);
+        QVERIFY(window.findChildren<zoey::Device *>().isEmpty());
+        const auto id=table->item(0,0)->text().toLatin1();
+        table->cellClicked(0,0);
+        add->click();
+        auto *node=window.findChild<zoey::Device *>();
+        QVERIFY(node);
+        QCOMPARE(node->id(),id);
+        QTRY_VERIFY_WITH_TIMEOUT(node->available(),10000);
+        QVERIFY(overview->text().contains("1/1"));
+        QCOMPARE(table->item(0,3)->text(),QString("已配置"));
     }
 
     void discovery()

@@ -24,7 +24,7 @@ QList<QByteArray> Device::parseIds(const QByteArray &input)
 }
 
 Device::Device(QObject *parent)
-    : Device(qEnvironmentVariable("ZOEY_DEVICE_ID", "node-01").toUtf8(), parent)
+    : Device(qgetenv("ZOEY_DEVICE_ID"), parent)
 {}
 
 Device::Device(const QByteArray &id, QObject *parent)

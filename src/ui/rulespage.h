@@ -10,7 +10,7 @@
 #include <QFormLayout>
 
 namespace zoey::ui {
-inline QWidget *rulesPage(const QList<Device *> &nodes, bool showcase=false)
+inline QWidget *rulesPage(const QList<Device *> &nodes)
 {
     auto *page = new QWidget;
     auto *box = new QVBoxLayout(page);
@@ -67,14 +67,7 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, bool showcase=false)
         QString("simulation") : QString::fromLatin1(broker.toUtf8().toHex());
     if (qEnvironmentVariableIsSet("ZOEY_SIMULATED"))
         hint->setText("模拟环境 · 规则仅控制虚拟节点，启用后自动执行。");
-    auto *engine = new Automation(nodes,showcase ? QString() : "rules/v1/"+scope,report,page);
-    if (showcase) {
-        hint->setText("演示规则只在本次运行生效。alpha 的开关状态会同步至 beta。");
-        for (bool value : {true,false}) {
-            engine->add({QTime(),"alpha",value,"beta",value,false,{}});
-            engine->toggle(engine->items().size()-1);
-        }
-    }
+    auto *engine = new Automation(nodes,"rules/v1/"+scope,report,page);
     const auto render = [=](int index) {
         rules->clear();
         for (const auto &r : engine->items())
@@ -109,7 +102,7 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, bool showcase=false)
         if (i<0) return;
         const auto r=engine->items().at(i);
         if (!r.enabled && QMessageBox::question(page,"启用自动控制",
-                r.summary()+(showcase ? "\n确认在本次演示中启用？" : "\n启用后自动执行，重启后仍生效。确认启用？"),
+                r.summary()+"\n启用后自动执行，重启后仍生效。确认启用？",
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
         if (!engine->toggle(i)) report("无法启用，请检查设备是否存在、规则冲突或循环联动。");
         render(i);
