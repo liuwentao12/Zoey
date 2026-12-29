@@ -61,9 +61,9 @@ Zoey 将本地 AI 对话、网关监控和设备管理集成在同一个桌面�
 
 ## 设备管理
 
-当前版本支持单个 MQTT 节点。在「设备中心」可以查看设备状态、发送控制指令并核对设备回执。预设口令可直接走本地控制通道。由模型建议的操作需要用户确认后才会发送。
+当前版本支持单个具备开关能力的 MQTT 节点。通过 `ZOEY_DEVICE_ID` 指定节点，默认为 `node-01`。在「设备中心」可以查看设备状态、发送控制指令并核对设备回执。预设口令可直接走本地控制通道。由模型建议的操作需要用户确认后才会发送。
 
-按[设备管理演示指南](docs/lamp.md)安装依赖后，在仓库根目录运行 `bash tools/virtual.sh`，即可使用虚拟节点验证控制流程。
+按[设备管理演示指南](docs/devices.md)安装依赖后，在仓库根目录运行 `bash tools/virtual.sh`，即可使用虚拟节点验证控制流程。
 
 ## Architecture
 
@@ -204,7 +204,7 @@ Zoey/
 
 ## 构建与运行
 
-依赖 CMake 3.21+、C++17 编译器和 Qt 5/6 Core、Widgets、Network；Debug 测试额外需要 Qt Test。以下命令供手动构建时在项目根目录执行：
+依赖 pkg-config、libmosquitto-dev、CMake 3.21+、C++17 编译器和 Qt 5/6 Core、Widgets、Network；Debug 测试额外需要 Qt Test。以下命令供手动构建时在项目根目录执行：
 
 ```bash
 cmake --preset debug

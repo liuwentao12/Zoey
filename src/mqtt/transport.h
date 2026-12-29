@@ -9,12 +9,13 @@ class Transport final : public QObject {
 public:
     explicit Transport(QObject *parent=nullptr);
     ~Transport() override;
-    void start(const QByteArray &host, int port);
+    void start(const QByteArray &root, const QByteArray &host, int port);
     bool publish(const QByteArray &topic, const QByteArray &payload);
 signals:
     void connected(bool up);
     void received(QByteArray topic, QByteArray payload);
 private:
+    QByteArray subscription;
     mosquitto *client=nullptr;
     bool running=false;
 };

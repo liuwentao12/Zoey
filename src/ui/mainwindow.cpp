@@ -1,4 +1,4 @@
-#include "lampview.h"
+#include "deviceview.h"
 #include "core/archive.h"
 #include "markdown.h"
 #include <QCheckBox>
@@ -267,8 +267,8 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     auto *archive = new Archive(this);
     auto *library = new QWidget;
     pages->addWidget(library);
-    auto *lamp=new Lamp(this);
-    auto *devicePage=ui::lampView(lamp);
+    auto *device=new Device(this);
+    auto *devicePage=ui::deviceView(device);
     pages->addWidget(devicePage);
     connect(devices,&QPushButton::clicked,this,[=] { pages->setCurrentWidget(devicePage); });
     auto *libraryLayout = new QVBoxLayout(library);
@@ -387,27 +387,27 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
         space->setVisible(!on);
         scroll->setVisible(on);
     };
-    const QString source=qEnvironmentVariableIsSet("ZOEY_SIMULATED") ? "虚拟台灯 · " : "MQTT · ";
+    const QString source=qEnvironmentVariableIsSet("ZOEY_SIMULATED") ? "虚拟设备 · " : "MQTT · ";
     connect(send,&QPushButton::clicked,this,[=,&controller] {
         const auto text=input->text().trimmed();
-        if (text!="打开台灯" && text!="关闭台灯" && text!="台灯状态") {
+        if (text!="打开设备" && text!="关闭设备" && text!="设备状态") {
             controller.sendMessage(text);
             return;
         }
         active(true);
         input->clear();
         addMessage(list,text,"user");
-        if (text=="台灯状态" || !lamp->available()) {
-            addMessage(list,source+lamp->description(),"answer");
+        if (text=="设备状态" || !device->available()) {
+            addMessage(list,source+device->description(),"answer");
             return;
         }
-        send->setProperty("lampPending",true);
+        send->setProperty("devicePending",true);
         addMessage(list,source+"已请求设备操作","answer");
-        lamp->request(text=="打开台灯");
+        device->request(text=="打开设备");
     });
-    connect(lamp,&Lamp::result,this,[=](bool ok,const QString &message) {
-        if (!send->property("lampPending").toBool()) return;
-        send->setProperty("lampPending",false);
+    connect(device,&Device::result,this,[=](bool ok,const QString &message) {
+        if (!send->property("devicePending").toBool()) return;
+        send->setProperty("devicePending",false);
         addMessage(list,source+message,ok?"answer":"error");
     });
     connect(&controller,&AppController::messageAccepted,this,[=](const QString &text) {
@@ -425,7 +425,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     });
     connect(clear,&QPushButton::clicked,&controller,&AppController::newConversation);
     connect(&controller,&AppController::conversationCleared,this,[=] {
-        send->setProperty("lampPending",false);
+        send->setProperty("devicePending",false);
         while (auto *item=list->takeAt(0)) {
             delete item->widget();
             delete item;
