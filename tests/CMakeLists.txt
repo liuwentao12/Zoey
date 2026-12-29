@@ -14,3 +14,7 @@ target_link_libraries(tst_mainwindow PRIVATE
 )
 add_test(NAME mainwindow COMMAND tst_mainwindow)
 set_tests_properties(mainwindow PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(tst_telemetry tst_telemetry.cpp)
+target_link_libraries(tst_telemetry PRIVATE zoey_core)
+add_test(NAME telemetry COMMAND tst_telemetry)

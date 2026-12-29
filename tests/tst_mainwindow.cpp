@@ -14,6 +14,34 @@ class MainWindowTest : public QObject
     Q_OBJECT
 
 private slots:
+    void analysisUsesSnapshotAndPreservesDraft()
+    {
+        zoey::AppController controller;
+        zoey::MainWindow window(controller);
+        auto *button = window.findChild<QPushButton *>("analysisButton");
+        auto *input = window.findChild<QLineEdit *>("inputEdit");
+        auto *metrics = window.findChild<QLabel *>("metricsLabel");
+        QVERIFY(button && input && metrics);
+        QVERIFY(!button->isEnabled());
+        controller.setStatus(QStringLiteral("模型已就绪"));
+        QVERIFY(button->isEnabled());
+        input->setText(QStringLiteral("未发送的草稿"));
+        QSignalSpy requests(&controller, &zoey::AppController::messageRequested);
+        button->click();
+        QVERIFY(!button->isEnabled());
+        button->click();
+        QCOMPARE(requests.count(), 1);
+        const auto messages = requests.first().first().value<zoey::ChatMessages>();
+        QCOMPARE(messages.size(), 1);
+        QVERIFY(messages.first().content.startsWith(metrics->text()));
+        QVERIFY(metrics->text().contains(QStringLiteral("内存使用率")));
+        QCOMPARE(input->text(), QStringLiteral("未发送的草稿"));
+        controller.handleReply(QStringLiteral("分析完成"));
+        QVERIFY(button->isEnabled());
+        controller.setStatus(QStringLiteral("模型已停止"));
+        QVERIFY(!button->isEnabled());
+    }
+
     void sendButtonSubmitsMessageAndClearsInput()
     {
         zoey::AppController controller;
