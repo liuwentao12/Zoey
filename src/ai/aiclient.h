@@ -4,9 +4,10 @@
 #include "common/chatmessage.h"
 
 #include <QObject>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QString>
 
-class QJsonObject;
 class QNetworkAccessManager;
 class QNetworkReply;
 
@@ -23,13 +24,17 @@ public:
     // 异步发送 Core 提供的上下文；通过 replyReceived / errorOccurred 返回结果。
     void sendMessage(const ChatMessages &messages);
 
+    void requestTool(const QString &instruction, const QString &prompt, const QJsonArray &tools);
+
 signals:
+    void toolRequested(const QString &name, const QJsonObject &arguments);
     void replyReceived(const QString &text);
     void errorOccurred(const QString &message);
 
 private:
     QJsonObject createRequestBody(const ChatMessages &messages) const;
-    void handleFinishedReply(QNetworkReply *reply);
+    void post(const QJsonObject &body, bool tools);
+    void handleFinishedReply(QNetworkReply *reply, bool tools);
 
     const ModelConfig m_config; // 保存值，避免依赖入口局部配置的生命周期。
     QNetworkAccessManager *m_networkManager;
