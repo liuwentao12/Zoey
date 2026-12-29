@@ -60,6 +60,6 @@ if(DEFINED ENV{ZOEY_INTEGRATION})
 endif()
 
 if(DEFINED ENV{ZOEY_INTEGRATION})
-    add_test(NAME showcase_ui COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_mainwindow> showcase)
-    set_tests_properties(showcase_ui PROPERTIES ENVIRONMENT "ZOEY_SHOWCASE=1;ZOEY_DEVICE_IDS=alpha,beta;QT_QPA_PLATFORM=offscreen" TIMEOUT 35)
+    add_test(NAME enroll_device COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_mainwindow> acceptDiscovered)
+    set_tests_properties(enroll_device PROPERTIES ENVIRONMENT "ZOEY_ENROLL_TEST=1;ZOEY_VIRTUAL_IDS=fixture;QT_QPA_PLATFORM=offscreen" TIMEOUT 35)
 endif()
