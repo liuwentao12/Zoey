@@ -16,6 +16,7 @@
 #include "core/telemetry.h"
 #include "ai/modelconfig.h"
 #include "modelpanel.h"
+#include "rulespage.h"
 
 #include <QApplication>
 #include <QButtonGroup>
@@ -302,6 +303,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         refresh();
     }
     devicePage->addTab(ui::directoryView(ids), "设备目录");
+    devicePage->addTab(ui::rulesPage(nodes),"自动化");
     pages->addWidget(devicePage);
     if (service) {
         auto *panel = ui::modelPanel(service,selector);
