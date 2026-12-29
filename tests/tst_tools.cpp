@@ -65,7 +65,9 @@ private slots:
         auto *ask = page->findChild<QPushButton *>("chip");
         auto *confirm = page->findChild<QPushButton *>("confirmPower");
         auto *cancel = page->findChild<QPushButton *>("cancelPower");
-        auto *receipt = page->findChild<QLabel *>("small");
+        QLabel *receipt = nullptr;
+        for (auto *label : page->findChildren<QLabel *>())
+            if (label->property("deviceReceipt").toBool()) receipt = label;
         QVERIFY(input && ask && confirm && cancel && receipt);
         const auto call = [](QString name,QString args) {
             return QJsonObject{{"type","function"},{"id","call_1"},
@@ -76,7 +78,7 @@ private slots:
         calls = QJsonArray{call("get_device_state",R"({"device_id":"alpha"})")};
         ask->click();
         QTRY_VERIFY(input->isEnabled());
-        QVERIFY(receipt->text().contains(node.description()));
+        QCOMPARE(receipt->text(), QString("alpha · ") + node.description());
         QCOMPARE(observed.value("tools").toArray().size(),2);
         QCOMPARE(observed.value("tool_choice").toString(),QString("auto"));
         input->setText("打开当前设备");

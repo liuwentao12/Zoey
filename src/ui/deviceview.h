@@ -32,6 +32,7 @@ inline QWidget *deviceView(Device *device, const ModelConfig &config = ModelConf
     receipt->setTextFormat(Qt::PlainText);
     receipt->setWordWrap(true);
     receipt->setObjectName("small");
+    receipt->setProperty("deviceReceipt",true);
     auto *row=new QHBoxLayout;
     auto *on=new QPushButton("打开设备");
     auto *off=new QPushButton("关闭设备");
