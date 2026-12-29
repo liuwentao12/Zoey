@@ -6,7 +6,7 @@ Zoey is a desktop application for exploring **on-device AI** on ARM Linux boards
 
 ## What works today
 
-- MQTT device management for a single node, with user confirmation before sending model-suggested commands
+- MQTT device management for up to 16 configured nodes, with user confirmation before sending model-suggested commands
 
 - Live Linux host telemetry and on-demand local AI analysis of timestamped snapshots
 - Qt desktop interface and asynchronous, multi-turn HTTP chat with a local model
@@ -61,7 +61,7 @@ Zoey 将本地 AI 对话、网关监控和设备管理集成在同一个桌面�
 
 ## 设备管理
 
-当前版本支持单个具备开关能力的 MQTT 节点。通过 `ZOEY_DEVICE_ID` 指定节点，默认为 `node-01`。在「设备中心」可以查看设备状态、发送控制指令并核对设备回执。预设口令可直接走本地控制通道。由模型建议的操作需要用户确认后才会发送。
+可配置 1 至 16 个具备开关能力的 MQTT 节点。设置 `ZOEY_DEVICE_IDS=node-01,node-02` 后，在「设备中心」按 ID 切换节点，查看设备状态、发送控制指令并核对设备回执。预设口令可直接走本地控制通道。由模型建议的操作需要用户确认后才会发送。
 
 按[设备管理演示指南](docs/devices.md)安装依赖后，在仓库根目录运行 `bash tools/virtual.sh`，即可使用虚拟节点验证控制流程。
 
@@ -134,7 +134,7 @@ Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev、pkg-config、l
 - 本地 HTTP API
 - 自动启动模型服务、加载健康检查和进程退出状态通知
 - 多轮非流式对话、上下文裁剪、新对话、忙碌提示和请求错误展示
-- 后续规划：多设备管理、通用工具调用
+- 后续规划：设备自动发现、通用工具调用
 - 后续规划：语音、RAG、自动化和 RK3588 NPU 加速
 
 ## Current Progress
@@ -147,8 +147,8 @@ Debian 12 构建依赖为 build-essential、cmake、qtbase5-dev、pkg-config、l
 - [x] Qt 自动启动 / 管理 AI 服务
 - [x] Qt AI 对话界面
 - [ ] Mosquitto Broker
-- [x] 单设备管理（MQTT 状态上报、指令下发与回执）
-- [ ] 多设备发现与管理
+- [x] 多设备管理（MQTT 状态上报、指令下发与回执）
+- [ ] 设备自动发现
 - [ ] AI Tool Calling
 - [ ] RK3588 NPU 推理
 

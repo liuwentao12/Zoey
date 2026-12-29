@@ -1,4 +1,6 @@
 #include "deviceview.h"
+#include <QTabWidget>
+#include <QRegularExpression>
 #include "core/archive.h"
 #include "markdown.h"
 #include <QCheckBox>
@@ -267,8 +269,25 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     auto *archive = new Archive(this);
     auto *library = new QWidget;
     pages->addWidget(library);
-    auto *device=new Device(this);
-    auto *devicePage=ui::deviceView(device);
+    const auto ids = Device::parseIds(qEnvironmentVariableIsSet("ZOEY_DEVICE_IDS")
+        ? qgetenv("ZOEY_DEVICE_IDS") : qEnvironmentVariable("ZOEY_DEVICE_ID","node-01").toUtf8());
+    QList<Device *> nodes;
+    auto *devicePage = new QTabWidget;
+    devicePage->setObjectName("deviceTabs");
+    devicePage->setTabBarAutoHide(ids.size() <= 1);
+    if (ids.isEmpty())
+        devicePage->addTab(new QLabel("设备配置无效。请检查设备 ID、重复项及数量（1–16）。"), "配置");
+    for (const auto &id : ids) {
+        auto *node = new Device(id, this);
+        nodes.append(node);
+        const auto name = QString::fromLatin1(id);
+        const int index = devicePage->addTab(ui::deviceView(node), name);
+        const auto refresh = [=] {
+            devicePage->setTabText(index, name + (node->online() ? " · 在线" : " · 离线"));
+        };
+        connect(node, &Device::changed, devicePage, refresh);
+        refresh();
+    }
     pages->addWidget(devicePage);
     connect(devices,&QPushButton::clicked,this,[=] { pages->setCurrentWidget(devicePage); });
     auto *libraryLayout = new QVBoxLayout(library);
@@ -390,26 +409,39 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     const QString source=qEnvironmentVariableIsSet("ZOEY_SIMULATED") ? "虚拟设备 · " : "MQTT · ";
     connect(send,&QPushButton::clicked,this,[=,&controller] {
         const auto text=input->text().trimmed();
-        if (text!="打开设备" && text!="关闭设备" && text!="设备状态") {
+        static const QRegularExpression command(
+            QStringLiteral("^(打开设备|关闭设备|设备状态)(?: ([A-Za-z0-9_-]{1,32}))?$"));
+        const auto match = command.match(text);
+        if (!match.hasMatch()) {
             controller.sendMessage(text);
             return;
         }
         active(true);
         input->clear();
         addMessage(list,text,"user");
-        if (text=="设备状态" || !device->available()) {
-            addMessage(list,source+device->description(),"answer");
+        const auto id = match.captured(2).toLatin1();
+        const int index = id.isEmpty() && nodes.size() == 1 ? 0 : ids.indexOf(id);
+        if (index < 0) {
+            addMessage(list,"请指定已配置的设备 ID，未执行操作。","error");
             return;
         }
-        send->setProperty("devicePending",true);
-        addMessage(list,source+"已请求设备操作","answer");
-        device->request(text=="打开设备");
+        auto *node = nodes.at(index);
+        const auto prefix = source + QString::fromLatin1(node->id()) + " · ";
+        if (match.captured(1) == "设备状态" || !node->available()) {
+            addMessage(list,prefix+node->description(),"answer");
+            return;
+        }
+        node->setProperty("chatPending",true);
+        addMessage(list,prefix+"已请求设备操作","answer");
+        node->request(match.captured(1) == "打开设备");
     });
-    connect(device,&Device::result,this,[=](bool ok,const QString &message) {
-        if (!send->property("devicePending").toBool()) return;
-        send->setProperty("devicePending",false);
-        addMessage(list,source+message,ok?"answer":"error");
-    });
+    for (auto *node : nodes) {
+        connect(node,&Device::result,this,[=](bool ok,const QString &message) {
+            if (!node->property("chatPending").toBool()) return;
+            node->setProperty("chatPending",false);
+            addMessage(list,source+QString::fromLatin1(node->id())+" · "+message,ok?"answer":"error");
+        });
+    }
     connect(&controller,&AppController::messageAccepted,this,[=](const QString &text) {
         active(true);
         if (input->text().trimmed()==text) input->clear();
@@ -425,7 +457,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent)
     });
     connect(clear,&QPushButton::clicked,&controller,&AppController::newConversation);
     connect(&controller,&AppController::conversationCleared,this,[=] {
-        send->setProperty("devicePending",false);
+        for (auto *node : nodes) node->setProperty("chatPending",false);
         while (auto *item=list->takeAt(0)) {
             delete item->widget();
             delete item;
