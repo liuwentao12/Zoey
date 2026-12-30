@@ -4,6 +4,8 @@ add_library(zoey_core STATIC
     archive.h
     appcontroller.cpp
     appcontroller.h
+    voiceservice.cpp
+    voiceservice.h
     ../common/chatmessage.h
 )
 

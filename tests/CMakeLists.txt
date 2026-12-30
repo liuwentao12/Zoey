@@ -74,3 +74,7 @@ if(DEFINED ENV{ZOEY_INTEGRATION})
     add_test(NAME rule_tool_roundtrip COMMAND bash ${PROJECT_SOURCE_DIR}/tools/virtual.sh $<TARGET_FILE:tst_ruletools> integration)
     set_tests_properties(rule_tool_roundtrip PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;ZOEY_VIRTUAL_IDS=alpha,beta" TIMEOUT 45)
 endif()
+
+add_executable(tst_voice tst_voice.cpp)
+target_link_libraries(tst_voice PRIVATE zoey_core Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME voice_local_pipeline COMMAND tst_voice)

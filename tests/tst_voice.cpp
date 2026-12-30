@@ -1,0 +1,84 @@
+#include "core/voiceservice.h"
+#include <QtTest>
+#include <QFile>
+#include <QTemporaryDir>
+
+using namespace zoey;
+
+namespace {
+QString executable(const QString &file,const QByteArray &body)
+{
+    QFile out(file);
+    if (!out.open(QIODevice::WriteOnly) || out.write("#!/bin/sh\n"+body)<0) return {};
+    out.close();
+    if (!out.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner)) return {};
+    return file;
+}
+}
+
+class VoiceTest : public QObject {
+    Q_OBJECT
+private slots:
+    void roundTrip() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto model=folder.filePath("model.bin");
+        QFile f(model);
+        QVERIFY(f.open(QIODevice::WriteOnly)); f.write("fixture"); f.close();
+        VoiceConfig c;
+        c.model=model;
+        c.recorder=executable(folder.filePath("record"),"dd if=/dev/zero bs=16000 count=2 2>/dev/null\n");
+        c.recognizer=executable(folder.filePath("recognize"),
+            "while [ $# -gt 0 ]; do case \"$1\" in -f) wav=$2; shift 2;; -of) out=$2; shift 2;; *) shift;; esac; done\n"
+            "[ \"$(head -c 4 \"$wav\")\" = RIFF ] || exit 2\n"
+            "printf '本地语音测试\\n' > \"$out.txt\"\n");
+        c.synthesizer=executable(folder.filePath("speak"),"cat > '"+folder.filePath("spoken").toUtf8()+"'\n");
+        QVERIFY(!c.recorder.isEmpty() && !c.recognizer.isEmpty() && !c.synthesizer.isEmpty());
+        VoiceService voice(c);
+        QSignalSpy transcript(&voice,&VoiceService::transcriptReady);
+        voice.record();
+        QTRY_COMPARE_WITH_TIMEOUT(transcript.count(),1,5000);
+        QCOMPARE(transcript.first().first().toString(),QString("本地语音测试"));
+        QCOMPARE(voice.mode(),VoiceService::Mode::Idle);
+        voice.speak("本地回答");
+        QTRY_COMPARE_WITH_TIMEOUT(voice.mode(),VoiceService::Mode::Idle,5000);
+        QFile spoken(folder.filePath("spoken"));
+        QVERIFY(spoken.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(spoken.readAll()).trimmed(),QString("本地回答"));
+        QVERIFY(voice.status().contains("朗读完成"));
+
+        const auto captured=folder.filePath("captured");
+        c.recorder=executable(folder.filePath("manual-record"),
+            "dd if=/dev/zero bs=16000 count=2 2>/dev/null\ntouch '"+captured.toUtf8()+"'\nexec sleep 10\n");
+        VoiceService stopped(c);
+        QSignalSpy early(&stopped,&VoiceService::transcriptReady);
+        stopped.record();
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(captured),3000);
+        stopped.stopRecording();
+        QTRY_COMPARE_WITH_TIMEOUT(early.count(),1,5000);
+        QCOMPARE(stopped.mode(),VoiceService::Mode::Idle);
+
+        c.recorder=executable(folder.filePath("slow-record"),"exec sleep 10\n");
+        VoiceService cancelled(c);
+        QSignalSpy noTranscript(&cancelled,&VoiceService::transcriptReady);
+        cancelled.record();
+        cancelled.cancel();
+        QTRY_COMPARE_WITH_TIMEOUT(cancelled.mode(),VoiceService::Mode::Idle,5000);
+        QCOMPARE(noTranscript.count(),0);
+        QVERIFY(cancelled.status().contains("取消"));
+    }
+
+    void missingModel() {
+        VoiceConfig c;
+        c.model="/no/such/zoey/model.bin";
+        VoiceService voice(c);
+        QSignalSpy transcript(&voice,&VoiceService::transcriptReady);
+        voice.record();
+        QCOMPARE(voice.mode(),VoiceService::Mode::Idle);
+        QCOMPARE(transcript.count(),0);
+        QVERIFY(voice.status().contains("模型"));
+    }
+};
+
+QTEST_GUILESS_MAIN(VoiceTest)
+#include "tst_voice.moc"
