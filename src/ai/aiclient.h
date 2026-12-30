@@ -20,6 +20,7 @@ class AiClient : public QObject
 
 public:
     explicit AiClient(const ModelConfig &config, QObject *parent = nullptr);
+    ~AiClient() override;
 
     // 异步发送 Core 提供的上下文；通过 replyReceived / errorOccurred 返回结果。
     void sendMessage(const ChatMessages &messages);
@@ -38,6 +39,7 @@ private:
 
     const ModelConfig m_config; // 保存值，避免依赖入口局部配置的生命周期。
     QNetworkAccessManager *m_networkManager;
+    int m_activeRequests = 0;
 };
 
 } // namespace zoey

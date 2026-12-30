@@ -19,6 +19,13 @@ AiClient::AiClient(const ModelConfig &config, QObject *parent)
     // NetworkAccessManager 是 Qt 子对象，由客户端析构时统一释放。
 }
 
+AiClient::~AiClient()
+{
+    // A device enrollment can rebuild the automation page while a draft request is pending.
+    // The page-owned manager cancels it during destruction; release the shared runtime slots.
+    m_config.runtime->requests -= m_activeRequests;
+}
+
 void AiClient::sendMessage(const ChatMessages &messages)
 {
     post(createRequestBody(messages), false);
@@ -46,6 +53,7 @@ void AiClient::post(const QJsonObject &body, bool tools)
         return;
     }
     ++rt.requests;
+    ++m_activeRequests;
     QNetworkRequest request{m_config.endpoint(QStringLiteral("/v1/chat/completions"))};
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setTransferTimeout(m_config.requestTimeoutMs);
@@ -57,6 +65,7 @@ void AiClient::post(const QJsonObject &body, bool tools)
     // this 作为回调 context：客户端销毁后不会再执行该回调。
     connect(reply, &QNetworkReply::finished, this, [this, reply, tools]() {
         --m_config.runtime->requests;
+        --m_activeRequests;
         handleFinishedReply(reply, tools);
     });
 }
