@@ -18,6 +18,8 @@
 #include <QFile>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QDialogButtonBox>
+#include <QDialog>
 #include <QSignalSpy>
 #include <QtTest>
 #include <cstring>
@@ -43,7 +45,7 @@ private slots:
             if (!file.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner)) return QString();
             return file.fileName();
         };
-        const auto recorder=script("record","dd if=/dev/zero bs=16000 count=2 2>/dev/null\n");
+        const auto recorder=script("record","[ \"$1\" = -D ] && [ \"$2\" = fixture:0 ] || exit 2\ndd if=/dev/zero bs=16000 count=2 2>/dev/null\n");
         const auto recognizer=script("recognize","while [ $# -gt 0 ]; do if [ \"$1\" = -of ]; then printf '你好 Zoey\\n' > \"$2.txt\"; exit; fi; shift; done; exit 1\n");
         const auto synthesizer=script("speak","cat > '"+tools.filePath("spoken").toUtf8()+"'\n");
         QVERIFY(!recorder.isEmpty() && !recognizer.isEmpty() && !synthesizer.isEmpty());
@@ -60,7 +62,20 @@ private slots:
             auto *record=window.findChild<QPushButton *>("voiceRecord");
             auto *speak=window.findChild<QPushButton *>("voiceSpeak");
             auto *status=window.findChild<QLabel *>("voiceStatus");
-            QVERIFY(input && send && record && speak && status);
+            auto *setup=window.findChild<QPushButton *>("voiceSetup");
+            QVERIFY(input && send && record && speak && status && setup);
+            QTimer::singleShot(100,[&] {
+                auto *dialog=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                auto *device=dialog->findChild<QLineEdit *>("voiceDevice");
+                auto *modelField=dialog->findChild<QLineEdit *>("voiceModel");
+                QVERIFY(device && modelField);
+                QCOMPARE(modelField->text(),model);
+                device->setText("fixture:0");
+                dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+            });
+            setup->click();
+            QCOMPARE(QSettings().value("voice/recordDevice").toString(),QString("fixture:0"));
             QSignalSpy requests(&controller,&zoey::AppController::messageRequested);
             QVERIFY(record->isEnabled());
             record->click();
@@ -81,6 +96,7 @@ private slots:
         qunsetenv("ZOEY_WHISPER_CLI");
         qunsetenv("ZOEY_WHISPER_MODEL");
         qunsetenv("ZOEY_SPEAK_COMMAND");
+        QSettings().remove("voice");
     }
 
     void emptyDirectory()
