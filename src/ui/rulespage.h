@@ -4,6 +4,7 @@
 #include "ai/ruletools.h"
 #include "ai/ruledialog.h"
 #include "ruleflowdialog.h"
+#include "core/voiceservice.h"
 #include <QLineEdit>
 #include <optional>
 #include <memory>
@@ -17,8 +18,10 @@
 #include <QFormLayout>
 
 namespace zoey::ui {
-inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &config = ModelConfig{})
+inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &config = ModelConfig{},
+                          VoiceService *voiceService=nullptr)
 {
+    const QPointer<VoiceService> voice(voiceService);
     auto *page = new QWidget;
     auto *box = new QVBoxLayout(page);
     auto *hint = new QLabel("规则仅在 Zoey 运行时执行。启用后会自动发送指令，无需逐次确认。");
@@ -37,6 +40,22 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
     resetDialog->setObjectName("resetRuleDialog");
     ask->addWidget(resetDialog);
     box->addLayout(ask);
+    QPushButton *recordRule=nullptr,*cancelVoice=nullptr;
+    QLabel *speechStatus=nullptr;
+    if (voice) {
+        auto *speechRow=new QHBoxLayout;
+        recordRule=new QPushButton("语音描述规则");
+        recordRule->setObjectName("recordRuleVoice");
+        cancelVoice=new QPushButton("取消录音");
+        cancelVoice->setObjectName("cancelRuleVoice");
+        speechStatus=new QLabel("使用已配置的本地语音 · 识别后核对文字再生成");
+        speechStatus->setTextFormat(Qt::PlainText);
+        speechStatus->setWordWrap(true);
+        speechRow->addWidget(recordRule);
+        speechRow->addWidget(cancelVoice);
+        speechRow->addWidget(speechStatus,1);
+        box->addLayout(speechRow);
+    }
     auto *preview=new QLabel("AI 只生成草稿，不会直接控制设备。");
     preview->setObjectName("ruleDraft");
     preview->setTextFormat(Qt::PlainText);
@@ -111,6 +130,7 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
     const auto offered=std::make_shared<ruletools::Catalog>();
     const auto draft=std::make_shared<std::optional<Rule>>();
     const auto dialog=std::make_shared<ruletools::Dialog>();
+    const auto capturing=std::make_shared<bool>(false);
     const auto syncAI=[=] {
         const bool continuing=dialog->hasContext();
         generate->setText(continuing ? "回答并继续" : "AI 生成规则");
@@ -119,6 +139,16 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
         generate->setEnabled(intent->isEnabled() && !intent->text().trimmed().isEmpty() &&
             !ruletools::catalog(nodes).targets.isEmpty());
         resetDialog->setEnabled(intent->isEnabled() && continuing);
+        if (voice) {
+            const auto mode=voice->mode();
+            const bool own=voice->owner()==page;
+            recordRule->setText(own && mode==VoiceService::Mode::Recording ?
+                "停止录音" : "语音描述规则");
+            recordRule->setEnabled((own && mode==VoiceService::Mode::Recording) ||
+                (mode==VoiceService::Mode::Idle && intent->isEnabled() &&
+                 intent->text().trimmed().isEmpty()));
+            cancelVoice->setEnabled(own && mode!=VoiceService::Mode::Idle);
+        }
     };
     const auto finish=[=](const QString &message,bool reset=false) {
         draft->reset();
@@ -143,6 +173,44 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
     QObject::connect(resetDialog,&QPushButton::clicked,page,[=]{
         finish("已开始新规则；此前意图和澄清内容已清除，未添加。",true);
     });
+    if (voice) {
+        QObject::connect(recordRule,&QPushButton::clicked,page,[=] {
+            if (!voice) return;
+            if (voice->owner()==page && voice->mode()==VoiceService::Mode::Recording) {
+                voice->stopRecording();
+                return;
+            }
+            if (voice->mode()!=VoiceService::Mode::Idle || !intent->isEnabled() ||
+                !intent->text().trimmed().isEmpty()) return;
+            *capturing=true;
+            intent->setEnabled(false);
+            voice->recordFor(page);
+            syncAI();
+        });
+        QObject::connect(cancelVoice,&QPushButton::clicked,page,[=] {
+            if (voice && voice->owner()==page) voice->cancel();
+        });
+        QObject::connect(voice.data(),&VoiceService::changed,page,[=] {
+            if (*capturing) {
+                speechStatus->setText(voice->status());
+                if (voice->mode()==VoiceService::Mode::Idle) {
+                    *capturing=false;
+                    intent->setEnabled(true);
+                }
+            }
+            syncAI();
+        });
+        QObject::connect(voice.data(),&VoiceService::transcriptReadyFor,page,[=](QObject *owner,const QString &text) {
+            if (owner!=page || !intent->isEnabled() || !intent->text().isEmpty()) return;
+            if (text.size()>intent->maxLength()) {
+                speechStatus->setText("识别文本过长，请缩短描述并重新录音。");
+                return;
+            }
+            intent->setText(text);
+            intent->setFocus();
+            speechStatus->setText("识别完成 · 核对设备 ID 与动作后，再点击 AI 生成规则。");
+        });
+    }
     QObject::connect(intent,&QLineEdit::textChanged,page,syncAI);
     QObject::connect(intent,&QLineEdit::returnPressed,generate,&QPushButton::click);
     QObject::connect(generate,&QPushButton::clicked,page,[=] {

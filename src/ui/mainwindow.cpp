@@ -377,7 +377,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         auto *old = devicePage->widget(devicePage->count()-1);
         devicePage->removeTab(devicePage->count()-1);
         delete old;
-        devicePage->addTab(ui::rulesPage(*nodes,service ? service->config() : ModelConfig{}),"自动化");
+        devicePage->addTab(ui::rulesPage(*nodes,service ? service->config() : ModelConfig{},voice),"自动化");
         devicePage->setCurrentIndex(nodes->size()-1);
         return {};
     };
@@ -389,7 +389,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         directory->layout()->addWidget(new QLabel("设备 ID 配置无效，请检查格式、数量和重复项。"));
     if (env) directory->layout()->addWidget(new QLabel("启动参数指定了设备列表，手动添加仅本次有效。"));
     devicePage->addTab(directory,"自动发现");
-    devicePage->addTab(ui::rulesPage(*nodes,service ? service->config() : ModelConfig{}),"自动化");
+    devicePage->addTab(ui::rulesPage(*nodes,service ? service->config() : ModelConfig{},voice),"自动化");
     pages->addWidget(devicePage);
     if (service) {
         auto *panel = ui::modelPanel(service,selector);
@@ -496,8 +496,9 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         const bool voiceIdle=mode==VoiceService::Mode::Idle;
         input->setEnabled(voiceIdle || mode==VoiceService::Mode::Speaking);
         send->setEnabled(idle && voiceIdle && !input->text().trimmed().isEmpty());
-        recordVoice->setText(mode==VoiceService::Mode::Recording ? "停止录音" : "开始录音");
-        recordVoice->setEnabled(mode==VoiceService::Mode::Recording ||
+        const bool chatRecording=mode==VoiceService::Mode::Recording && voice->owner()==chat;
+        recordVoice->setText(chatRecording ? "停止录音" : "开始录音");
+        recordVoice->setEnabled(chatRecording ||
             (idle && voiceIdle && input->text().trimmed().isEmpty()));
         speakVoice->setEnabled(idle && voiceIdle && !speakVoice->property("reply").toString().isEmpty());
         cancelVoice->setEnabled(!voiceIdle);
@@ -515,18 +516,21 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         if (!config.save()) QMessageBox::warning(this,"本地语音设置","本次已应用，保存失败，请检查配置目录权限。");
     });
     connect(recordVoice,&QPushButton::clicked,this,[=] {
-        if (voice->mode()==VoiceService::Mode::Recording) voice->stopRecording();
-        else voice->record();
+        if (voice->owner()==chat && voice->mode()==VoiceService::Mode::Recording) voice->stopRecording();
+        else if (voice->mode()==VoiceService::Mode::Idle) voice->recordFor(chat);
     });
     connect(cancelVoice,&QPushButton::clicked,voice,&VoiceService::cancel);
     connect(speakVoice,&QPushButton::clicked,this,[=] { voice->speak(speakVoice->property("reply").toString()); });
-    connect(voice,&VoiceService::transcriptReady,this,[=](const QString &text) {
+    connect(voice,&VoiceService::transcriptReadyFor,this,[=](QObject *owner,const QString &text) {
+        if (owner!=chat || !input->text().isEmpty()) return;
         input->setText(text);
         input->setFocus();
     });
-    // Switching away from the chat cancels an explicitly started voice operation.
-    connect(pages,&QStackedWidget::currentChanged,this,[=] {
-        if (pages->currentWidget()!=chat) voice->cancel();
+    // A capture is scoped to its initiating page; navigation never transfers it.
+    connect(pages,&QStackedWidget::currentChanged,this,[=] { voice->cancel(); });
+    connect(devicePage,&QTabWidget::currentChanged,this,[=] {
+        if (voice->owner() && voice->owner()!=chat && voice->owner()!=devicePage->currentWidget())
+            voice->cancel();
     });
     connect(&controller,&AppController::busyChanged,this,sync);
     connect(&controller,&AppController::statusChanged,this,sync);

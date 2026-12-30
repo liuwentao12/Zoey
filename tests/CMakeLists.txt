@@ -67,7 +67,7 @@ if(DEFINED ENV{ZOEY_INTEGRATION})
 endif()
 
 add_executable(tst_ruletools tst_ruletools.cpp)
-target_link_libraries(tst_ruletools PRIVATE zoey_devices zoey_ai Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Test)
+target_link_libraries(tst_ruletools PRIVATE zoey_core zoey_devices zoey_ai Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME rule_tool_schema COMMAND tst_ruletools schema boundedDialog cancelledRequest)
 set_tests_properties(rule_tool_schema PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 if(DEFINED ENV{ZOEY_INTEGRATION})
