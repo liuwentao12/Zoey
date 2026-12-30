@@ -349,7 +349,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         auto *old = devicePage->widget(devicePage->count()-1);
         devicePage->removeTab(devicePage->count()-1);
         delete old;
-        devicePage->addTab(ui::rulesPage(*nodes),"自动化");
+        devicePage->addTab(ui::rulesPage(*nodes,service ? service->config() : ModelConfig{}),"自动化");
         devicePage->setCurrentIndex(nodes->size()-1);
         return {};
     };
@@ -361,7 +361,7 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         directory->layout()->addWidget(new QLabel("设备 ID 配置无效，请检查格式、数量和重复项。"));
     if (env) directory->layout()->addWidget(new QLabel("启动参数指定了设备列表，手动添加仅本次有效。"));
     devicePage->addTab(directory,"自动发现");
-    devicePage->addTab(ui::rulesPage(*nodes),"自动化");
+    devicePage->addTab(ui::rulesPage(*nodes,service ? service->config() : ModelConfig{}),"自动化");
     pages->addWidget(devicePage);
     if (service) {
         auto *panel = ui::modelPanel(service,selector);
