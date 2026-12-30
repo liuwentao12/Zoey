@@ -83,3 +83,8 @@ add_executable(tst_insights tst_insights.cpp)
 target_link_libraries(tst_insights PRIVATE zoey_core zoey_ai Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME proactive_insights COMMAND tst_insights)
 set_tests_properties(proactive_insights PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(tst_toolcheck tst_toolcheck.cpp)
+target_link_libraries(tst_toolcheck PRIVATE zoey_ai Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME model_tool_check COMMAND tst_toolcheck)
+set_tests_properties(model_tool_check PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
