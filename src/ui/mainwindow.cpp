@@ -18,6 +18,7 @@
 #include "ai/modelconfig.h"
 #include "modelpanel.h"
 #include "rulespage.h"
+#include "insightpanel.h"
 #include <memory>
 #include <QByteArrayList>
 
@@ -310,6 +311,11 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
 
     auto *gateway = new QWidget;
     pages->addWidget(gateway);
+    auto *insights=new ui::InsightPanel(service ? service->config() : ModelConfig{},
+        [=,&controller] { return !controller.isBusy() && voice->mode()==VoiceService::Mode::Idle; },
+        [monitor](int count) {
+            monitor->setText(count ? QString("  网关监控 · %1").arg(count) : QString("  网关监控"));
+        },gateway);
     auto *archive = new Archive(this);
     auto *library = new QWidget;
     pages->addWidget(library);
@@ -345,6 +351,8 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
             summary();
         };
         connect(node,&Device::changed,devicePage,refresh);
+        connect(node,&Device::changed,insights,[=] { insights->observeDevice(name,node->online()); });
+        insights->observeDevice(name,node->online());
         connect(node,&Device::result,this,[=](bool ok,const QString &message) {
             if (!node->property("chatPending").toBool()) return;
             node->setProperty("chatPending",false);
@@ -440,10 +448,12 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     snapshot->setWordWrap(true);
     snapshot->setTextInteractionFlags(Qt::TextSelectableByMouse);
     panel->addWidget(snapshot);
+    panel->addWidget(insights);
     auto *analysis = button(" 分析网关状态","analysisButton",Icon::Pulse,true);
     panel->addWidget(analysis,0,Qt::AlignRight);
-    const auto refresh = [metrics,snapshot] {
+    const auto refresh = [metrics,snapshot,insights] {
         const auto s=sampleTelemetry();
+        insights->observe(s);
         snapshot->setProperty("available",s.available());
         metrics[0].update(s.temperatureC);
         metrics[1].update(s.memoryPercent);
