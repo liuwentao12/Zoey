@@ -115,11 +115,11 @@ public:
         scene->addItem(trigger); trigger->setPos(4,26);
         scene->addItem(condition); condition->setPos(268,26);
         scene->addItem(output); output->setPos(530,26);
-        const QPen pen(palette.highlight().color(),2);
+        const QPen pen(palette().highlight().color(),2);
         auto *a=scene->addLine(QLineF(),pen);
         auto *b=scene->addLine(QLineF(),pen);
-        auto *arrowA=scene->addPolygon(QPolygonF(),pen,palette.highlight());
-        auto *arrowB=scene->addPolygon(QPolygonF(),pen,palette.highlight());
+        auto *arrowA=scene->addPolygon(QPolygonF(),pen,palette().highlight());
+        auto *arrowB=scene->addPolygon(QPolygonF(),pen,palette().highlight());
         for (auto *item:QList<QGraphicsItem *>{a,b,arrowA,arrowB}) item->setZValue(-1);
         const auto updateLink=[](RuleFlowCard *from,RuleFlowCard *to,
                                  QGraphicsLineItem *line,QGraphicsPolygonItem *arrow) {
