@@ -15,6 +15,7 @@
 #include "devices/device.h"
 #include "ai/modelservice.h"
 #include <QDir>
+#include <QFile>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -28,6 +29,60 @@ class MainWindowTest : public QObject
     QTemporaryDir settingsDir;
 
 private slots:
+    void localVoiceChat()
+    {
+        QTemporaryDir tools;
+        QVERIFY(tools.isValid());
+        const auto model=tools.filePath("voice-model.bin");
+        QFile f(model);
+        QVERIFY(f.open(QIODevice::WriteOnly)); f.write("fixture"); f.close();
+        const auto script=[&](const QString &name,const QByteArray &body) {
+            QFile file(tools.filePath(name));
+            if (!file.open(QIODevice::WriteOnly) || file.write("#!/bin/sh\n"+body)<0) return QString();
+            file.close();
+            if (!file.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner)) return QString();
+            return file.fileName();
+        };
+        const auto recorder=script("record","dd if=/dev/zero bs=16000 count=2 2>/dev/null\n");
+        const auto recognizer=script("recognize","while [ $# -gt 0 ]; do if [ \"$1\" = -of ]; then printf '你好 Zoey\\n' > \"$2.txt\"; exit; fi; shift; done; exit 1\n");
+        const auto synthesizer=script("speak","cat > '"+tools.filePath("spoken").toUtf8()+"'\n");
+        QVERIFY(!recorder.isEmpty() && !recognizer.isEmpty() && !synthesizer.isEmpty());
+        qputenv("ZOEY_RECORD_COMMAND",recorder.toUtf8());
+        qputenv("ZOEY_WHISPER_CLI",recognizer.toUtf8());
+        qputenv("ZOEY_WHISPER_MODEL",model.toUtf8());
+        qputenv("ZOEY_SPEAK_COMMAND",synthesizer.toUtf8());
+        zoey::AppController controller;
+        {
+            zoey::MainWindow window(controller);
+            window.show();
+            auto *input=window.findChild<QLineEdit *>("inputEdit");
+            auto *send=window.findChild<QPushButton *>("sendButton");
+            auto *record=window.findChild<QPushButton *>("voiceRecord");
+            auto *speak=window.findChild<QPushButton *>("voiceSpeak");
+            auto *status=window.findChild<QLabel *>("voiceStatus");
+            QVERIFY(input && send && record && speak && status);
+            QSignalSpy requests(&controller,&zoey::AppController::messageRequested);
+            QVERIFY(record->isEnabled());
+            record->click();
+            QTRY_COMPARE_WITH_TIMEOUT(input->text(),QString("你好 Zoey"),5000);
+            QCOMPARE(requests.count(),0);  // speech cannot bypass normal explicit Send
+            QVERIFY(send->isEnabled());
+            send->click();
+            QCOMPARE(requests.count(),1);
+            controller.handleReply("你好，欢迎使用 Zoey");
+            QVERIFY(speak->isEnabled());
+            speak->click();
+            QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("朗读完成"),5000);
+            QFile out(tools.filePath("spoken"));
+            QVERIFY(out.open(QIODevice::ReadOnly));
+            QCOMPARE(QString::fromUtf8(out.readAll()).trimmed(),QString("你好，欢迎使用 Zoey"));
+        }
+        qunsetenv("ZOEY_RECORD_COMMAND");
+        qunsetenv("ZOEY_WHISPER_CLI");
+        qunsetenv("ZOEY_WHISPER_MODEL");
+        qunsetenv("ZOEY_SPEAK_COMMAND");
+    }
+
     void emptyDirectory()
     {
         if (qEnvironmentVariableIsSet("ZOEY_DEVICE_ID") || qEnvironmentVariableIsSet("ZOEY_DEVICE_IDS") ||

@@ -14,6 +14,7 @@
 #include "visuals.h"
 #include "core/appcontroller.h"
 #include "core/telemetry.h"
+#include "core/voiceservice.h"
 #include "ai/modelconfig.h"
 #include "modelpanel.h"
 #include "rulespage.h"
@@ -273,6 +274,21 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     center->addWidget(box,100);
     center->addStretch(1);
     body->addLayout(center);
+    auto *voice=new VoiceService(VoiceConfig::environment(),this);
+    auto *voiceRow=new QHBoxLayout;
+    auto *recordVoice=new QPushButton("开始录音");
+    recordVoice->setObjectName("voiceRecord");
+    auto *cancelVoice=new QPushButton("取消语音");
+    cancelVoice->setObjectName("voiceCancel");
+    auto *speakVoice=new QPushButton("朗读回复");
+    speakVoice->setObjectName("voiceSpeak");
+    auto *voiceStatus=label(voice->status(),"voiceStatus");
+    voiceStatus->setWordWrap(true);
+    voiceRow->addWidget(recordVoice);
+    voiceRow->addWidget(cancelVoice);
+    voiceRow->addWidget(speakVoice);
+    voiceRow->addWidget(voiceStatus,1);
+    body->addLayout(voiceRow);
     auto *actions = new QHBoxLayout;
     auto *quick = button(" 分析网关状态","chip",Icon::Pulse);
     auto *inspect = button(" 查看实时指标","chip",Icon::Monitor);
@@ -462,9 +478,33 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
         resume->setEnabled(idle && entries->currentRow()>=0);
         remove->setEnabled(idle && entries->currentRow()>=0);
         save->setEnabled(idle);
-        send->setEnabled(idle && !input->text().trimmed().isEmpty());
-        for (auto *b : {analysis,quick}) b->setEnabled(idle && ready);
+        const auto mode=voice->mode();
+        const bool voiceIdle=mode==VoiceService::Mode::Idle;
+        input->setEnabled(voiceIdle || mode==VoiceService::Mode::Speaking);
+        send->setEnabled(idle && voiceIdle && !input->text().trimmed().isEmpty());
+        recordVoice->setText(mode==VoiceService::Mode::Recording ? "停止录音" : "开始录音");
+        recordVoice->setEnabled(mode==VoiceService::Mode::Recording ||
+            (idle && voiceIdle && input->text().trimmed().isEmpty()));
+        speakVoice->setEnabled(idle && voiceIdle && !speakVoice->property("reply").toString().isEmpty());
+        cancelVoice->setEnabled(!voiceIdle);
+        voiceStatus->setText(voice->status());
+        for (auto *b : {analysis,quick}) b->setEnabled(idle && ready && voiceIdle);
     };
+    connect(voice,&VoiceService::changed,this,sync);
+    connect(recordVoice,&QPushButton::clicked,this,[=] {
+        if (voice->mode()==VoiceService::Mode::Recording) voice->stopRecording();
+        else voice->record();
+    });
+    connect(cancelVoice,&QPushButton::clicked,voice,&VoiceService::cancel);
+    connect(speakVoice,&QPushButton::clicked,this,[=] { voice->speak(speakVoice->property("reply").toString()); });
+    connect(voice,&VoiceService::transcriptReady,this,[=](const QString &text) {
+        input->setText(text);
+        input->setFocus();
+    });
+    // Switching away from the chat cancels an explicitly started voice operation.
+    connect(pages,&QStackedWidget::currentChanged,this,[=] {
+        if (pages->currentWidget()!=chat) voice->cancel();
+    });
     connect(&controller,&AppController::busyChanged,this,sync);
     connect(&controller,&AppController::statusChanged,this,sync);
     connect(input,&QLineEdit::textChanged,this,sync);
@@ -521,6 +561,8 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     connect(&controller,&AppController::replyReceived,this,[=](const QString &text) {
         active(true);
         addMessage(list,text,"answer");
+        speakVoice->setProperty("reply",text);
+        sync();
     });
     connect(&controller,&AppController::errorOccurred,this,[=](const QString &text) {
         active(true);
@@ -528,6 +570,9 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     });
     connect(clear,&QPushButton::clicked,&controller,&AppController::newConversation);
     connect(&controller,&AppController::conversationCleared,this,[=] {
+        voice->cancel();
+        speakVoice->setProperty("reply",QString());
+        sync();
         for (auto *node : *nodes) node->setProperty("chatPending",false);
         while (auto *item=list->takeAt(0)) {
             delete item->widget();
