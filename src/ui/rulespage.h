@@ -2,6 +2,7 @@
 #include "devices/automation.h"
 #include "ai/aiclient.h"
 #include "ai/ruletools.h"
+#include "ai/ruledialog.h"
 #include <QLineEdit>
 #include <optional>
 #include <memory>
@@ -31,6 +32,9 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
     auto *ask=new QHBoxLayout;
     ask->addWidget(intent,1);
     ask->addWidget(generate);
+    auto *resetDialog=new QPushButton("重新开始");
+    resetDialog->setObjectName("resetRuleDialog");
+    ask->addWidget(resetDialog);
     box->addLayout(ask);
     auto *preview=new QLabel("AI 只生成草稿，不会直接控制设备。");
     preview->setObjectName("ruleDraft");
@@ -114,12 +118,20 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
     auto *ai=new AiClient(config,page);
     const auto offered=std::make_shared<ruletools::Catalog>();
     const auto draft=std::make_shared<std::optional<Rule>>();
+    const auto dialog=std::make_shared<ruletools::Dialog>();
     const auto syncAI=[=] {
+        const bool continuing=dialog->hasContext();
+        generate->setText(continuing ? "回答并继续" : "AI 生成规则");
+        intent->setPlaceholderText(continuing ? "直接回答上面的问题，无需重复规则" :
+            "描述每日定时或设备状态联动，写明设备 ID");
         generate->setEnabled(intent->isEnabled() && !intent->text().trimmed().isEmpty() &&
             !ruletools::catalog(nodes).targets.isEmpty());
+        resetDialog->setEnabled(intent->isEnabled() && continuing);
     };
-    const auto finish=[=](const QString &message) {
+    const auto finish=[=](const QString &message,bool reset=false) {
         draft->reset();
+        if (reset) { dialog->reset(); intent->clear(); }
+        else dialog->retry();
         intent->setEnabled(true);
         saveDraft->hide();
         cancelDraft->hide();
@@ -135,27 +147,47 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
             finish("设备能力已变化或规则冲突，请重新生成；未添加。");
         else syncAI();
     });
+    QObject::connect(resetDialog,&QPushButton::clicked,page,[=]{
+        finish("已开始新规则；此前意图和澄清内容已清除，未添加。",true);
+    });
     QObject::connect(intent,&QLineEdit::textChanged,page,syncAI);
     QObject::connect(intent,&QLineEdit::returnPressed,generate,&QPushButton::click);
     QObject::connect(generate,&QPushButton::clicked,page,[=] {
         *offered=ruletools::catalog(nodes);
         if (offered->targets.isEmpty()) return;
+        if (!dialog->begin(intent->text())) {
+            finish("对话已达到长度限制，请缩短回答或重新开始。");
+            return;
+        }
         intent->setEnabled(false);
         syncAI();
         preview->setText("本地模型正在生成规则草稿…");
-        ai->requestTool(
+        ai->requestToolConversation(
             "仅提出一条自动化规则草稿，绝不直接执行。仅使用工具参数清单中登记的精确设备 ID。"
             "每天定时使用 daily_rule，状态变化使用 edge_rule；定时条件必须同时提供 source 和 when_on。"
             "若未明确指定设备 ID、开关状态或时间，或者有多条规则、一次性定时、非开关动作、"
-            "复杂条件或任何不能确定的内容，必须调用 clarify_rule 追问。不要猜测，不要补充未请求的动作。",
-            intent->text().trimmed(),ruletools::definitions(*offered));
+            "复杂条件或任何不能确定的内容，必须调用 clarify_rule 追问。不要猜测，不要补充未请求的动作。"
+            "连续对话时结合最初的用户意图和后续回答；之前助手的文字是澄清问题而不是执行结果。"
+            "用户最新明确回答优先，每次仍须使用当前工具中的精确设备 ID。",
+            dialog->messages(),ruletools::definitions(*offered));
     });
     QObject::connect(ai,&AiClient::errorOccurred,page,[=](const QString &error) {
         finish("未生成规则。"+error+" 请明确单条规则的设备、条件和动作。");
     });
     QObject::connect(ai,&AiClient::toolRequested,page,[=](const QString &name,const QJsonObject &args) {
         const auto question=ruletools::clarification(name,args);
-        if (!question.isEmpty()) { finish("请补充信息："+question); return; }
+        if (!question.isEmpty()) {
+            if (!dialog->question(question)) {
+                finish("已达到澄清次数或长度上限。请用更完整的描述重新开始；未添加。",true);
+                return;
+            }
+            intent->clear();
+            intent->setEnabled(true);
+            preview->setText("请补充信息："+question);
+            syncAI();
+            intent->setFocus();
+            return;
+        }
         Rule r;
         QString error;
         if (!ruletools::parse(name,args,*offered,&r,&error)) { finish(error+" 未添加。"); return; }
@@ -165,13 +197,13 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
         saveDraft->show();
         cancelDraft->show();
     });
-    QObject::connect(cancelDraft,&QPushButton::clicked,page,[=]{ finish("草稿已取消，未添加。"); });
+    QObject::connect(cancelDraft,&QPushButton::clicked,page,[=]{ finish("草稿已取消，未添加。",true); });
     QObject::connect(saveDraft,&QPushButton::clicked,page,[=] {
         if (!draft->has_value()) return;
         const Rule r=draft->value();
         if (!acceptable(r) || !engine->add(r)) { finish("设备能力或规则冲突，请重新生成；未添加。"); return; }
         render(engine->items().size()-1);
-        finish("已保存停用规则："+r.summary()+"。核对后点击启用。");
+        finish("已保存停用规则："+r.summary()+"。核对后点击启用。",true);
     });
     syncAI();
     const auto sync = [=] {

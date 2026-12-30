@@ -33,7 +33,12 @@ void AiClient::sendMessage(const ChatMessages &messages)
 
 void AiClient::requestTool(const QString &instruction, const QString &prompt, const QJsonArray &tools)
 {
-    auto body = createRequestBody({{ChatMessage::Role::User, prompt}});
+    requestToolConversation(instruction,{{ChatMessage::Role::User,prompt}},tools);
+}
+
+void AiClient::requestToolConversation(const QString &instruction, const ChatMessages &history, const QJsonArray &tools)
+{
+    auto body = createRequestBody(history);
     auto messages = body.value("messages").toArray();
     messages.prepend(QJsonObject{{"role", "system"}, {"content", instruction}});
     body["messages"] = messages;

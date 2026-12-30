@@ -1,5 +1,6 @@
 #include "ui/rulespage.h"
 #include "ai/ruletools.h"
+#include "ai/ruledialog.h"
 #include <QtTest>
 #include <QAbstractButton>
 #include <QTcpServer>
@@ -63,6 +64,34 @@ private slots:
         QVERIFY(!validate("unknown",edge));
     }
 
+    void boundedDialog() {
+        ruletools::Dialog dialog;
+        QVERIFY(!dialog.begin("  "));
+        QVERIFY(dialog.begin("每天打开设备"));
+        QVERIFY(!dialog.begin("并发请求"));
+        QCOMPARE(dialog.messages().size(),1);
+        QVERIFY(dialog.question("几点？"));
+        QVERIFY(dialog.hasContext());
+        QVERIFY(dialog.begin("晚上八点"));
+        QCOMPARE(dialog.messages().size(),3);
+        QCOMPARE(dialog.messages().at(1).content,QString("几点？"));
+        QVERIFY(dialog.messages().at(1).role==ChatMessage::Role::Assistant);
+        dialog.retry();
+        QVERIFY(dialog.begin("晚上九点"));
+        QCOMPARE(dialog.messages().last().content,QString("晚上九点"));
+        QVERIFY(dialog.question("哪个设备？"));
+        QVERIFY(dialog.begin("另一个"));
+        QVERIFY(dialog.question("请明确 ID"));
+        QVERIFY(dialog.begin("beta"));
+        QVERIFY(!dialog.question("又一个问题"));
+        dialog.reset();
+        QVERIFY(!dialog.hasContext());
+        QVERIFY(dialog.begin("独立的新规则"));
+        QCOMPARE(dialog.messages().size(),1);
+        dialog.reset();
+        QVERIFY(!dialog.begin(QString(4097,'a')));
+    }
+
     void cancelledRequest() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost,0));
@@ -112,12 +141,13 @@ private slots:
         auto *intent=page->findChild<QLineEdit *>("ruleIntent");
         auto *generate=page->findChild<QPushButton *>("generateRule");
         auto *preview=page->findChild<QLabel *>("ruleDraft");
+        auto *reset=page->findChild<QPushButton *>("resetRuleDialog");
         auto *save=page->findChild<QPushButton *>("saveRuleDraft");
         auto *cancel=page->findChild<QPushButton *>("cancelRuleDraft");
         auto *rules=page->findChild<QComboBox *>("ruleList");
         auto *toggle=page->findChild<QPushButton *>("toggleRule");
         auto *log=page->findChild<QPlainTextEdit *>("ruleLog");
-        QVERIFY(intent && generate && preview && save && cancel && rules && toggle && log);
+        QVERIFY(intent && generate && preview && reset && save && cancel && rules && toggle && log);
         const auto good=call("edge_rule",R"({"source":"alpha","when_on":true,"target":"beta","on":true})");
         intent->setText("开启后联动另一台");
         calls=QJsonArray{call("clarify_rule",R"({"question":"请明确两个设备 ID"})")};
@@ -126,6 +156,34 @@ private slots:
         QVERIFY(preview->text().contains("请明确"));
         QVERIFY(!save->isVisible());
         QCOMPARE(rules->count(),0);
+        QVERIFY(intent->text().isEmpty());
+        QVERIFY(reset->isEnabled());
+        intent->setText("alpha 开启时打开 beta");
+        calls=QJsonArray{call("clarify_rule",R"({"question":"目标是开启还是关闭？"})")};
+        generate->click();
+        QTRY_VERIFY(intent->isEnabled());
+        auto messages=observed.value("messages").toArray();
+        QCOMPARE(messages.size(),4);
+        QCOMPARE(messages.at(1).toObject().value("content").toString(),QString("开启后联动另一台"));
+        QCOMPARE(messages.at(2).toObject().value("role").toString(),QString("assistant"));
+        QCOMPARE(messages.at(2).toObject().value("content").toString(),QString("请明确两个设备 ID"));
+        QCOMPARE(messages.at(3).toObject().value("content").toString(),QString("alpha 开启时打开 beta"));
+        intent->setText("打开");
+        calls=QJsonArray{good};
+        generate->click();
+        QTRY_VERIFY(save->isVisible());
+        messages=observed.value("messages").toArray();
+        QCOMPARE(messages.size(),6);
+        QCOMPARE(messages.last().toObject().value("content").toString(),QString("打开"));
+        QCOMPARE(rules->count(),0);
+        cancel->click();
+        QVERIFY(!save->isVisible());
+        intent->setText("新规则");
+        calls=QJsonArray{call("clarify_rule",R"({"question":"请明确动作"})")};
+        generate->click();
+        QTRY_VERIFY(intent->isEnabled());
+        reset->click();
+        QVERIFY(!reset->isEnabled());
         intent->setText("alpha 开启时打开 beta");
         for (const auto &invalid : {QJsonArray{good,good},
             QJsonArray{call("edge_rule",R"({"source":"alpha","when_on":true,"target":"unknown","on":true})")}}) {
@@ -133,6 +191,7 @@ private slots:
             generate->click();
             QTRY_VERIFY(intent->isEnabled());
             QVERIFY(!save->isVisible());
+            QCOMPARE(observed.value("messages").toArray().size(),2);
             QCOMPARE(rules->count(),0);
         }
         calls=QJsonArray{call("daily_rule",R"({"time":"09:30","source":"alpha","when_on":true,"target":"beta","on":false})")};
@@ -141,6 +200,7 @@ private slots:
         QVERIFY(preview->text().contains("09:30"));
         cancel->click();
         QCOMPARE(rules->count(),0);
+        intent->setText("alpha 开启时打开 beta");
         calls=QJsonArray{good};
         generate->click();
         QTRY_VERIFY(save->isVisible());
@@ -151,6 +211,7 @@ private slots:
         cancel->click();
         QVERIFY(!save->isVisible());
         QCOMPARE(rules->count(),0);
+        intent->setText("alpha 开启时打开 beta");
         generate->click();
         QTRY_VERIFY(save->isVisible());
         save->click();
@@ -170,6 +231,7 @@ private slots:
         toggle->click();
         QVERIFY(rules->currentText().contains("已启用"));
         // A duplicate active condition/action may not become a new draft.
+        intent->setText("alpha 开启时打开 beta");
         generate->click();
         QTRY_VERIFY(intent->isEnabled());
         QVERIFY(!save->isVisible());

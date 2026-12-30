@@ -26,6 +26,7 @@ public:
     void sendMessage(const ChatMessages &messages);
 
     void requestTool(const QString &instruction, const QString &prompt, const QJsonArray &tools);
+    void requestToolConversation(const QString &instruction, const ChatMessages &history, const QJsonArray &tools);
 
 signals:
     void toolRequested(const QString &name, const QJsonObject &arguments);
