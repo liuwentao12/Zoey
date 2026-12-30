@@ -15,6 +15,7 @@
 #include "core/appcontroller.h"
 #include "core/telemetry.h"
 #include "core/voiceservice.h"
+#include "voicesetup.h"
 #include "ai/modelconfig.h"
 #include "modelpanel.h"
 #include "rulespage.h"
@@ -283,11 +284,14 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
     cancelVoice->setObjectName("voiceCancel");
     auto *speakVoice=new QPushButton("朗读回复");
     speakVoice->setObjectName("voiceSpeak");
+    auto *voiceSetup=new QPushButton("语音设置");
+    voiceSetup->setObjectName("voiceSetup");
     auto *voiceStatus=label(voice->status(),"voiceStatus");
     voiceStatus->setWordWrap(true);
     voiceRow->addWidget(recordVoice);
     voiceRow->addWidget(cancelVoice);
     voiceRow->addWidget(speakVoice);
+    voiceRow->addWidget(voiceSetup);
     voiceRow->addWidget(voiceStatus,1);
     body->addLayout(voiceRow);
     auto *actions = new QHBoxLayout;
@@ -497,10 +501,19 @@ MainWindow::MainWindow(AppController &controller, QWidget *parent, ModelService 
             (idle && voiceIdle && input->text().trimmed().isEmpty()));
         speakVoice->setEnabled(idle && voiceIdle && !speakVoice->property("reply").toString().isEmpty());
         cancelVoice->setEnabled(!voiceIdle);
+        voiceSetup->setEnabled(voiceIdle);
         voiceStatus->setText(voice->status());
         for (auto *b : {analysis,quick}) b->setEnabled(idle && ready && voiceIdle);
     };
     connect(voice,&VoiceService::changed,this,sync);
+    connect(voiceSetup,&QPushButton::clicked,this,[=] {
+        if (voice->mode()!=VoiceService::Mode::Idle) return;
+        ui::VoiceSetupDialog editor(voice->config(),this);
+        if (editor.exec()!=QDialog::Accepted) return;
+        const auto config=editor.value();
+        if (!voice->configure(config)) return;
+        if (!config.save()) QMessageBox::warning(this,"本地语音设置","本次已应用，保存失败，请检查配置目录权限。");
+    });
     connect(recordVoice,&QPushButton::clicked,this,[=] {
         if (voice->mode()==VoiceService::Mode::Recording) voice->stopRecording();
         else voice->record();

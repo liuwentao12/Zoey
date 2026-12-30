@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QSettings>
 
 namespace zoey {
 namespace {
@@ -23,13 +24,56 @@ QString program(const QString &name)
 VoiceConfig VoiceConfig::environment()
 {
     VoiceConfig c;
-    c.recorder=qEnvironmentVariable("ZOEY_RECORD_COMMAND",c.recorder);
-    c.recognizer=qEnvironmentVariable("ZOEY_WHISPER_CLI",c.recognizer);
-    c.model=qEnvironmentVariable("ZOEY_WHISPER_MODEL");
-    c.language=qEnvironmentVariable("ZOEY_VOICE_LANGUAGE",c.language);
-    c.synthesizer=qEnvironmentVariable("ZOEY_SPEAK_COMMAND",c.synthesizer);
-    c.voice=qEnvironmentVariable("ZOEY_SPEAK_VOICE",c.voice);
+    QSettings settings;
+    settings.beginGroup("voice");
+    const auto resolve=[&](const char *env,const char *key,const QString &fallback) {
+        return qEnvironmentVariable(env,settings.value(key,fallback).toString());
+    };
+    c.recorder=resolve("ZOEY_RECORD_COMMAND","recorder",c.recorder);
+    c.recordDevice=resolve("ZOEY_RECORD_DEVICE","recordDevice",c.recordDevice);
+    c.recognizer=resolve("ZOEY_WHISPER_CLI","recognizer",c.recognizer);
+    c.model=resolve("ZOEY_WHISPER_MODEL","model",c.model);
+    c.language=resolve("ZOEY_VOICE_LANGUAGE","language",c.language);
+    c.synthesizer=resolve("ZOEY_SPEAK_COMMAND","synthesizer",c.synthesizer);
+    c.voice=resolve("ZOEY_SPEAK_VOICE","voice",c.voice);
     return c;
+}
+
+bool VoiceConfig::save() const
+{
+    QSettings settings;
+    settings.beginGroup("voice");
+    settings.setValue("recorder",recorder);
+    settings.setValue("recordDevice",recordDevice);
+    settings.setValue("recognizer",recognizer);
+    settings.setValue("model",model);
+    settings.setValue("language",language);
+    settings.setValue("synthesizer",synthesizer);
+    settings.setValue("voice",voice);
+    settings.endGroup();
+    settings.sync();
+    return settings.status()==QSettings::NoError;
+}
+
+QString VoiceConfig::readiness() const
+{
+    QStringList missing;
+    if (program(recorder).isEmpty()) missing << "录音程序";
+    if (program(recognizer).isEmpty()) missing << "Whisper 程序";
+    const QFileInfo file(model);
+    if (!file.isFile() || !file.isReadable()) missing << "Whisper 模型";
+    if (program(synthesizer).isEmpty()) missing << "朗读程序";
+    return missing.isEmpty() ? QString("本地程序和模型文件已找到；实际音频设备需录音/朗读验收。") :
+        QString("未找到或不可读：")+missing.join("、")+"。可先保存，安装后再验收。";
+}
+
+bool VoiceService::configure(const VoiceConfig &config)
+{
+    if (m_mode!=Mode::Idle || m_process.state()!=QProcess::NotRunning) return false;
+    m_config=config;
+    m_status="语音配置已应用 · 请录音或朗读验收。";
+    emit changed();
+    return true;
 }
 
 VoiceService::VoiceService(const VoiceConfig &config,QObject *parent)
@@ -80,7 +124,7 @@ void VoiceService::record()
     if (m_mode!=Mode::Idle) return;
     const QFileInfo model(m_config.model);
     if (!model.isFile() || !model.isReadable()) {
-        finish("未配置本地 Whisper 模型，请设置 ZOEY_WHISPER_MODEL。");
+        finish("未配置本地 Whisper 模型，请打开语音设置或设置 ZOEY_WHISPER_MODEL。");
         return;
     }
     const auto exe=program(m_config.recorder);
@@ -93,7 +137,7 @@ void VoiceService::record()
     m_pcm.clear();
     m_stopping=false;
     m_status="录音中 · 最长 15 秒，再点一次停止。";
-    launch(Mode::Recording,exe,{"-q","-t","raw","-f","S16_LE","-r","16000","-c","1","-d","15"},17000);
+    launch(Mode::Recording,exe,{"-D",m_config.recordDevice.isEmpty()?QString("default"):m_config.recordDevice,"-q","-t","raw","-f","S16_LE","-r","16000","-c","1","-d","15"},17000);
 }
 
 void VoiceService::stopRecording()

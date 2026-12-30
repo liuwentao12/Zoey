@@ -2,6 +2,7 @@
 #include <QtTest>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QSettings>
 
 using namespace zoey;
 
@@ -19,6 +20,32 @@ QString executable(const QString &file,const QByteArray &body)
 class VoiceTest : public QObject {
     Q_OBJECT
 private slots:
+    void settings() {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,folder.path());
+        QCoreApplication::setOrganizationName("VoiceSettingsTest");
+        VoiceConfig c;
+        c.model=folder.filePath("model.bin");
+        c.recordDevice="plughw:CARD=test,DEV=0";
+        c.language="en";
+        c.voice="en-us";
+        QVERIFY(c.save());
+        auto stored=VoiceConfig::environment();
+        QCOMPARE(stored.model,c.model);
+        QCOMPARE(stored.recordDevice,c.recordDevice);
+        QCOMPARE(stored.language,c.language);
+        QCOMPARE(stored.voice,c.voice);
+        qputenv("ZOEY_RECORD_DEVICE","override");
+        QCOMPARE(VoiceConfig::environment().recordDevice,QString("override"));
+        qunsetenv("ZOEY_RECORD_DEVICE");
+        QCOMPARE(VoiceConfig::environment().recordDevice,c.recordDevice);
+        QVERIFY(stored.readiness().contains("模型"));
+        VoiceService voice(VoiceConfig{});
+        QVERIFY(voice.configure(c));
+        QCOMPARE(voice.config().recordDevice,c.recordDevice);
+    }
     void roundTrip() {
         QTemporaryDir folder;
         QVERIFY(folder.isValid());
@@ -27,7 +54,9 @@ private slots:
         QVERIFY(f.open(QIODevice::WriteOnly)); f.write("fixture"); f.close();
         VoiceConfig c;
         c.model=model;
-        c.recorder=executable(folder.filePath("record"),"dd if=/dev/zero bs=16000 count=2 2>/dev/null\n");
+        c.recordDevice="fixture:0";
+        c.recorder=executable(folder.filePath("record"),
+            "[ \"$1\" = -D ] && [ \"$2\" = fixture:0 ] || exit 2\ndd if=/dev/zero bs=16000 count=2 2>/dev/null\n");
         c.recognizer=executable(folder.filePath("recognize"),
             "while [ $# -gt 0 ]; do case \"$1\" in -f) wav=$2; shift 2;; -of) out=$2; shift 2;; *) shift;; esac; done\n"
             "[ \"$(head -c 4 \"$wav\")\" = RIFF ] || exit 2\n"
@@ -62,6 +91,7 @@ private slots:
         VoiceService cancelled(c);
         QSignalSpy noTranscript(&cancelled,&VoiceService::transcriptReady);
         cancelled.record();
+        QVERIFY(!cancelled.configure(VoiceConfig{}));
         cancelled.cancel();
         QTRY_COMPARE_WITH_TIMEOUT(cancelled.mode(),VoiceService::Mode::Idle,5000);
         QCOMPARE(noTranscript.count(),0);

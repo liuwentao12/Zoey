@@ -10,12 +10,15 @@ namespace zoey {
 
 struct VoiceConfig {
     QString recorder = "arecord";
+    QString recordDevice = "default";
     QString recognizer = "whisper-cli";
     QString model;
     QString language = "zh";
     QString synthesizer = "espeak-ng";
     QString voice = "cmn";
     static VoiceConfig environment();
+    bool save() const;
+    QString readiness() const;
 };
 
 // Explicitly started local speech only. No network, background microphone or auto-send.
@@ -29,6 +32,8 @@ public:
 
     Mode mode() const { return m_mode; }
     QString status() const { return m_status; }
+    const VoiceConfig &config() const { return m_config; }
+    bool configure(const VoiceConfig &config);
     void record();
     void stopRecording();
     void speak(const QString &text);
@@ -47,7 +52,7 @@ private:
     void interrupt(const QString &status);
     bool writeWav(const QString &file);
 
-    const VoiceConfig m_config;
+    VoiceConfig m_config;
     QProcess m_process;
     QTimer m_timeout;
     Mode m_mode=Mode::Idle;

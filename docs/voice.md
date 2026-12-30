@@ -19,6 +19,8 @@ export ZOEY_WHISPER_MODEL="$HOME/whisper.cpp/models/ggml-base.bin"
 bash demo.sh
 ```
 
+也可以在助手聊天页打开「语音设置」，直接浏览本地 Whisper 程序和模型文件，设置识别语言、录音设备名称和朗读程序/语音。保存立即生效并在下次启动恢复，不需重启 Zoey；录音或朗读进行中不会更换配置。环境变量在启动时仍覆盖保存的对应设置。界面只检查程序是否可执行及模型文件是否可读，实际麦克风和扬声器需用真实录音/朗读验收。ALSA 输入设备默认 `default`，可使用 `arecord -L` 查看实际设备名称；也支持 `ZOEY_RECORD_DEVICE`。
+
 若工具已在 PATH 上可省略 `ZOEY_WHISPER_CLI`。模型位置按实际下载路径设置，不会自动下载。可通过 `ZOEY_VOICE_LANGUAGE` 修改识别语言（默认 zh），通过 `ZOEY_SPEAK_VOICE` 修改朗读语言（默认 cmn）。可用 `arecord -L` 与 `espeak-ng --voices` 本机检查音频设备和安装情况。本地语音程序路径支持环境变量 `ZOEY_RECORD_COMMAND` 和 `ZOEY_SPEAK_COMMAND`，不是 shell 命令。
 
 ## 使用与验收
