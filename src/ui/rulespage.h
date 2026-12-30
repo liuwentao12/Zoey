@@ -3,6 +3,7 @@
 #include "ai/aiclient.h"
 #include "ai/ruletools.h"
 #include "ai/ruledialog.h"
+#include "ruleflowdialog.h"
 #include <QLineEdit>
 #include <optional>
 #include <memory>
@@ -43,50 +44,33 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
     box->addWidget(preview);
     auto *saveDraft=new QPushButton("确认添加草稿（停用）");
     saveDraft->setObjectName("saveRuleDraft");
+    auto *editDraft=new QPushButton("可视化检查 / 修改草稿");
+    editDraft->setObjectName("editRuleDraft");
     auto *cancelDraft=new QPushButton("取消草稿");
     cancelDraft->setObjectName("cancelRuleDraft");
     auto *draftActions=new QHBoxLayout;
     draftActions->addWidget(saveDraft);
+    draftActions->addWidget(editDraft);
     draftActions->addWidget(cancelDraft);
     box->addLayout(draftActions);
     saveDraft->hide();
     cancelDraft->hide();
-    auto *form = new QFormLayout;
-    auto *kind = new QComboBox;
-    kind->addItems({"每天定时","设备状态变化"});
-    auto *time = new QTimeEdit(QTime(8,0));
-    time->setDisplayFormat("HH:mm");
-    auto *source = new QComboBox;
-    auto *state = new QComboBox;
-    auto *target = new QComboBox;
-    auto *action = new QComboBox;
-    source->addItem("无条件",QByteArray());
-    for (auto *node : nodes) {
-        source->addItem(QString::fromLatin1(node->id()),node->id());
-        target->addItem(QString::fromLatin1(node->id()),node->id());
-    }
-    state->addItems({"开启","关闭"});
-    action->addItems({"打开","关闭"});
-    auto pair = [](QWidget *a, QWidget *b) {
-        auto *line = new QHBoxLayout;
-        line->addWidget(a,1);
-        line->addWidget(b,1);
-        return line;
-    };
-    form->addRow("触发方式",pair(kind,time));
-    form->addRow("条件设备与状态",pair(source,state));
-    form->addRow("目标设备与动作",pair(target,action));
-    box->addLayout(form);
-    auto *create = new QPushButton("添加规则（默认停用）");
+    editDraft->hide();
+    auto *create = new QPushButton("可视化新建规则（默认停用）");
+    create->setObjectName("newVisualRule");
+    create->setEnabled(!nodes.isEmpty());
     box->addWidget(create);
     auto *rules = new QComboBox;
     rules->setObjectName("ruleList");
     auto *toggle = new QPushButton("启用 / 停用");
     toggle->setObjectName("toggleRule");
+    auto *editSaved = new QPushButton("查看 / 修改");
+    editSaved->setObjectName("editSavedRule");
     auto *remove = new QPushButton("删除规则");
     auto *row = new QHBoxLayout;
     row->addWidget(rules,1);
     row->addWidget(toggle);
+    row->addWidget(editSaved);
     row->addWidget(remove);
     box->addLayout(row);
     auto *log = new QPlainTextEdit;
@@ -105,6 +89,13 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
     if (qEnvironmentVariableIsSet("ZOEY_SIMULATED"))
         hint->setText("模拟环境 · 规则仅控制虚拟节点，启用后自动执行。");
     auto *engine = new Automation(nodes,"rules/v1/"+scope,report,page);
+    const auto updateSelection=[=] {
+        const auto i=rules->currentIndex();
+        const bool exists=i>=0 && i<engine->items().size();
+        editSaved->setEnabled(exists);
+        editSaved->setText(exists && engine->items().at(i).enabled ? "查看流程" : "编辑停用规则");
+    };
+    QObject::connect(rules,QOverload<int>::of(&QComboBox::currentIndexChanged),page,updateSelection);
     const auto render = [=](int index) {
         rules->clear();
         for (const auto &r : engine->items())
@@ -112,6 +103,7 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
         rules->setCurrentIndex(qMin(index,rules->count()-1));
         toggle->setEnabled(rules->count()>0);
         remove->setEnabled(rules->count()>0);
+        updateSelection();
     };
     render(0);
 
@@ -134,6 +126,7 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
         else dialog->retry();
         intent->setEnabled(true);
         saveDraft->hide();
+        editDraft->hide();
         cancelDraft->hide();
         preview->setText(message);
         syncAI();
@@ -195,7 +188,18 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
         *draft=r;
         preview->setText("待确认草稿："+r.summary()+"。添加后仍为停用，需另行确认启用。");
         saveDraft->show();
+        editDraft->show();
         cancelDraft->show();
+    });
+    QObject::connect(editDraft,&QPushButton::clicked,page,[=]{
+        if (!draft->has_value()) return;
+        RuleFlowDialog editor(draft->value(),ruletools::catalog(nodes),[=](const Rule &r) {
+            return acceptable(r)?QString():QString("设备能力已变化或规则冲突，请核对。");
+        },page);
+        if (editor.exec()!=QDialog::Accepted || !draft->has_value()) return;
+        if (!acceptable(editor.value())) { finish("草稿已失效；未添加。"); return; }
+        *draft=editor.value();
+        preview->setText("已修改草稿："+draft->value().summary()+"。添加后仍为停用，需另行确认启用。");
     });
     QObject::connect(cancelDraft,&QPushButton::clicked,page,[=]{ finish("草稿已取消，未添加。",true); });
     QObject::connect(saveDraft,&QPushButton::clicked,page,[=] {
@@ -206,25 +210,41 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
         finish("已保存停用规则："+r.summary()+"。核对后点击启用。",true);
     });
     syncAI();
-    const auto sync = [=] {
-        const bool daily = kind->currentIndex()==0;
-        time->setEnabled(daily);
-        state->setEnabled(source->currentIndex()>0);
-        create->setEnabled(!nodes.isEmpty() && (daily || (source->currentIndex()>0 &&
-            source->currentData()!=target->currentData())));
+    const auto manualCatalog=[=] {
+        ruletools::Catalog result;
+        for (auto *node:nodes) {
+            const auto id=QString::fromLatin1(node->id());
+            result.sources.append(id);
+            result.targets.append(id);
+        }
+        return result;
     };
-    for (auto *c : {kind,source,target})
-        QObject::connect(c,QOverload<int>::of(&QComboBox::currentIndexChanged),page,sync);
-    sync();
+    const auto validateManual=[=](const Rule &r,int skip=-1) {
+        QList<QByteArray> ids;
+        for (auto *node:nodes) ids.append(node->id());
+        if (!r.valid(ids)) return QString("请选择已登记设备及有效触发方式。");
+        if (!canEnable(engine->items(),r,skip)) return QString("规则与已启用规则冲突或形成循环。");
+        if (skip<0 && engine->items().size()>=64) return QString("规则数量已达到上限。");
+        return QString();
+    };
     QObject::connect(create,&QPushButton::clicked,page,[=] {
         Rule r;
-        if (kind->currentIndex()==0) r.time=time->time();
-        r.source=source->currentData().toByteArray();
-        r.whenOn=state->currentIndex()==0;
-        r.target=target->currentData().toByteArray();
-        r.turnOn=action->currentIndex()==0;
-        if (engine->add(r)) render(engine->items().size()-1);
-        else report("请检查设备选择和规则数量（最多 64 条）");
+        r.time=QTime(8,0);
+        RuleFlowDialog editor(r,manualCatalog(),[=](const Rule &next){return validateManual(next);},page);
+        if (editor.exec()!=QDialog::Accepted) return;
+        if (validateManual(editor.value()).isEmpty() && engine->add(editor.value())) render(engine->items().size()-1);
+        else report("规则无效或冲突，未添加。");
+    });
+    QObject::connect(editSaved,&QPushButton::clicked,page,[=] {
+        const auto i=rules->currentIndex();
+        if (i<0 || i>=engine->items().size()) return;
+        const bool enabled=engine->items().at(i).enabled;
+        RuleFlowDialog editor(engine->items().at(i),manualCatalog(),[=](const Rule &r) {
+            return validateManual(r,i);
+        },page,enabled);
+        if (editor.exec()!=QDialog::Accepted || enabled) return;
+        if (engine->replaceDisabled(i,editor.value())) render(i);
+        else report("规则仍启用或已失效，未修改。");
     });
     QObject::connect(toggle,&QPushButton::clicked,page,[=] {
         const int i=rules->currentIndex();
