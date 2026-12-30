@@ -153,7 +153,23 @@ private slots:
         config.port=server.serverPort();
         Device a(QByteArray("alpha")),b(QByteArray("beta"));
         QTRY_VERIFY_WITH_TIMEOUT(a.available() && b.available(),10000);
-        std::unique_ptr<QWidget> page(ui::rulesPage({&a,&b},config));
+        QTemporaryDir voiceFiles;
+        QVERIFY(voiceFiles.isValid());
+        const auto makeFile=[&](const QString &name,const QByteArray &body,bool executable) {
+            QFile file(voiceFiles.filePath(name));
+            if (!file.open(QIODevice::WriteOnly) || file.write(body)<0) return QString();
+            file.close();
+            if (executable && !file.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner)) return QString();
+            return file.fileName();
+        };
+        VoiceConfig speech;
+        speech.model=makeFile("model.bin","fixture",false);
+        speech.recorder=makeFile("record","#!/bin/sh\ndd if=/dev/zero bs=16000 count=2 2>/dev/null\n",true);
+        speech.recognizer=makeFile("recognize","#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = -of ]; then printf 'alpha 开启时打开 beta\\n' > \"$2.txt\"; exit; fi; shift; done; exit 1\n",true);
+        QVERIFY(!speech.model.isEmpty() && !speech.recorder.isEmpty() && !speech.recognizer.isEmpty());
+        VoiceService voice(speech);
+        QSignalSpy untargeted(&voice,&VoiceService::transcriptReady);
+        std::unique_ptr<QWidget> page(ui::rulesPage({&a,&b},config,&voice));
         page->show();
         auto *intent=page->findChild<QLineEdit *>("ruleIntent");
         auto *generate=page->findChild<QPushButton *>("generateRule");
@@ -163,11 +179,12 @@ private slots:
         auto *cancel=page->findChild<QPushButton *>("cancelRuleDraft");
         auto *editDraft=page->findChild<QPushButton *>("editRuleDraft");
         auto *editSaved=page->findChild<QPushButton *>("editSavedRule");
+        auto *recordRule=page->findChild<QPushButton *>("recordRuleVoice");
         auto *newVisual=page->findChild<QPushButton *>("newVisualRule");
         auto *rules=page->findChild<QComboBox *>("ruleList");
         auto *toggle=page->findChild<QPushButton *>("toggleRule");
         auto *log=page->findChild<QPlainTextEdit *>("ruleLog");
-        QVERIFY(intent && generate && preview && reset && save && cancel && editDraft && editSaved && newVisual && rules && toggle && log);
+        QVERIFY(intent && generate && preview && reset && save && cancel && editDraft && editSaved && newVisual && rules && toggle && log && recordRule);
         const auto good=call("edge_rule",R"({"source":"alpha","when_on":true,"target":"beta","on":true})");
         intent->setText("开启后联动另一台");
         calls=QJsonArray{call("clarify_rule",R"({"question":"请明确两个设备 ID"})")};
@@ -258,7 +275,14 @@ private slots:
         cancel->click();
         QVERIFY(!save->isVisible());
         QCOMPARE(rules->count(),0);
-        intent->setText("alpha 开启时打开 beta");
+        intent->clear();
+        const auto priorRequest=observed;
+        QVERIFY(recordRule->isEnabled());
+        recordRule->click();
+        QTRY_COMPARE_WITH_TIMEOUT(intent->text(),QString("alpha 开启时打开 beta"),5000);
+        QCOMPARE(untargeted.count(),0);
+        QCOMPARE(observed,priorRequest); // voice does not invoke LLM or create rule
+        QCOMPARE(rules->count(),0);
         generate->click();
         QTRY_VERIFY(save->isVisible());
         save->click();

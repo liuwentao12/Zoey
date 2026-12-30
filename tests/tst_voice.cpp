@@ -69,6 +69,16 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(transcript.count(),1,5000);
         QCOMPARE(transcript.first().first().toString(),QString("本地语音测试"));
         QCOMPARE(voice.mode(),VoiceService::Mode::Idle);
+        QObject chat,rule;
+        QSignalSpy directed(&voice,&VoiceService::transcriptReadyFor);
+        voice.recordFor(&rule);
+        QCOMPARE(voice.owner(),&rule);
+        voice.recordFor(&chat); // concurrent request cannot steal the recording
+        QCOMPARE(voice.owner(),&rule);
+        QTRY_COMPARE_WITH_TIMEOUT(directed.count(),1,5000);
+        QCOMPARE(directed.first().at(0).value<QObject *>(),&rule);
+        QCOMPARE(transcript.count(),1); // no undirected transcript
+        QCOMPARE(voice.owner(),static_cast<QObject *>(nullptr));
         voice.speak("本地回答");
         QTRY_COMPARE_WITH_TIMEOUT(voice.mode(),VoiceService::Mode::Idle,5000);
         QFile spoken(folder.filePath("spoken"));
@@ -96,6 +106,14 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(cancelled.mode(),VoiceService::Mode::Idle,5000);
         QCOMPARE(noTranscript.count(),0);
         QVERIFY(cancelled.status().contains("取消"));
+        QSignalSpy owned(&cancelled,&VoiceService::transcriptReadyFor);
+        auto *owner=new QObject;
+        cancelled.recordFor(owner);
+        QCOMPARE(cancelled.owner(),owner);
+        delete owner;
+        QTRY_COMPARE_WITH_TIMEOUT(cancelled.mode(),VoiceService::Mode::Idle,5000);
+        QCOMPARE(owned.count(),0);
+        QCOMPARE(noTranscript.count(),0);
     }
 
     void missingModel() {

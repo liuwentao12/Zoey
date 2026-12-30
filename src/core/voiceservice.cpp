@@ -121,7 +121,15 @@ void VoiceService::launch(Mode mode,const QString &exe,const QStringList &args,i
 
 void VoiceService::record()
 {
+    recordFor(nullptr);
+}
+
+void VoiceService::recordFor(QObject *owner)
+{
     if (m_mode!=Mode::Idle) return;
+    m_targeted=owner!=nullptr;
+    m_owner=owner;
+    if (owner) m_ownerDestroyed=connect(owner,&QObject::destroyed,this,[this]{ cancel(); });
     const QFileInfo model(m_config.model);
     if (!model.isFile() || !model.isReadable()) {
         finish("未配置本地 Whisper 模型，请打开语音设置或设置 ZOEY_WHISPER_MODEL。");
@@ -239,8 +247,12 @@ void VoiceService::processFinished(int code,QProcess::ExitStatus exitStatus)
         const auto text=QString::fromUtf8(file.readAll()).simplified();
         file.close();
         if (text.isEmpty()) { finish("未识别到有效文字，请重试。"); return; }
+        const auto recipient=m_owner;
+        const bool targeted=m_targeted;
         finish("识别完成 · 请核对文字后发送。");
-        emit transcriptReady(text);
+        if (targeted) {
+            if (recipient) emit transcriptReadyFor(recipient.data(),text);
+        } else emit transcriptReady(text);
     } else if (m_mode==Mode::Speaking) {
         finish(ok ? "朗读完成。" : "朗读失败，请检查扬声器和本地语音。");
     }
@@ -249,6 +261,9 @@ void VoiceService::processFinished(int code,QProcess::ExitStatus exitStatus)
 void VoiceService::finish(QString status)
 {
     m_timeout.stop();
+    disconnect(m_ownerDestroyed);
+    m_owner.clear();
+    m_targeted=false;
     m_mode=Mode::Idle;
     m_pcm.clear();
     m_speech.clear();

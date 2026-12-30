@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QProcess>
+#include <QPointer>
 #include <QTimer>
 #include <QTemporaryDir>
 #include <memory>
@@ -35,6 +36,9 @@ public:
     const VoiceConfig &config() const { return m_config; }
     bool configure(const VoiceConfig &config);
     void record();
+    // An explicitly targeted capture never delivers its transcript to another page.
+    void recordFor(QObject *owner);
+    QObject *owner() const { return m_owner.data(); }
     void stopRecording();
     void speak(const QString &text);
     void cancel();
@@ -42,6 +46,7 @@ public:
 signals:
     void changed();
     void transcriptReady(const QString &text);
+    void transcriptReadyFor(QObject *owner,const QString &text);
 
 private:
     void launch(Mode mode,const QString &program,const QStringList &args,int timeout);
@@ -60,6 +65,9 @@ private:
     QString m_interruption;
     QByteArray m_pcm, m_speech;
     bool m_stopping=false;
+    bool m_targeted=false;
+    QPointer<QObject> m_owner;
+    QMetaObject::Connection m_ownerDestroyed;
     std::unique_ptr<QTemporaryDir> m_temp;
 };
 
