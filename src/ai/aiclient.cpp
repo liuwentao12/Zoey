@@ -46,6 +46,10 @@ void AiClient::requestToolConversation(const QString &instruction, const ChatMes
     body["tool_choice"] = "auto";
     body["parallel_tool_calls"] = false;
     body["temperature"] = 0;
+    // Short, bounded structured calls should not consume their output budget
+    // on a thinking trace. Keep normal chat's profile intact.
+    body["max_tokens"] = qBound(256,body.value("max_tokens").toInt(),512);
+    body["chat_template_kwargs"] = QJsonObject{{"enable_thinking",false}};
     post(body, true);
 }
 
@@ -107,7 +111,12 @@ void AiClient::handleFinishedReply(QNetworkReply *reply, bool tools)
     reply->deleteLater();
 
     if (reply->error() != QNetworkReply::NoError) {
-        const QString error = reply->errorString();
+        QString error = reply->errorString();
+        const int status=reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status>0) error=QString("HTTP %1 · ").arg(status)+error;
+        const auto details=QJsonDocument::fromJson(reply->readAll()).object().value("error");
+        const auto message=(details.isObject()?details.toObject().value("message").toString():details.toString()).simplified().left(160);
+        if (!message.isEmpty()) error+=" · "+message;
         qWarning().noquote() << error;
         emit errorOccurred(error);
         return;
@@ -131,6 +140,14 @@ void AiClient::handleFinishedReply(QNetworkReply *reply, bool tools)
         const auto choice = choices.first().toObject();
         const auto calls = messageObject.value("tool_calls").toArray();
         const auto reason = choice.value("finish_reason").toString();
+        if (reason=="length") {
+            emit errorOccurred("工具输出被截断（输出长度或上下文限制），请简化意图并检查模型模板。");
+            return;
+        }
+        if (choices.size()==1 && calls.isEmpty()) {
+            emit errorOccurred("模型未返回工具调用，请检查是否支持工具调用的 GGUF 聊天模板。");
+            return;
+        }
         if (choices.size() != 1 || calls.size() != 1 ||
             (reason != "tool_calls" && reason != "stop")) {
             emit errorOccurred("需要一个完整的工具调用，请明确单个操作或检查模型模板。");

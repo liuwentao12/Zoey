@@ -2,6 +2,7 @@
 #include "ai/modelservice.h"
 #include "downloads.h"
 #include "benchmarkview.h"
+#include "toolcheck.h"
 #include <QComboBox>
 #include <QTimer>
 #include <QSpinBox>
@@ -57,6 +58,7 @@ inline QWidget *modelPanel(ModelService *service,QComboBox *selector)
     auto *tools = new QCheckBox("启用设备工具");
     form->addRow(thinking,tools);
     box->addLayout(form);
+    box->addWidget(new ToolCheck(service->config(),page));
     const auto populate = [=] {
         const auto p = ModelConfig::profile(files->currentData().toString());
         context->setValue(p.context);
