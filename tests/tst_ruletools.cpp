@@ -1,4 +1,8 @@
 #include "ui/rulespage.h"
+#include "ui/ruleflowdialog.h"
+#include <QGraphicsProxyWidget>
+#include <QGraphicsView>
+#include <QDialogButtonBox>
 #include "ai/ruletools.h"
 #include "ai/ruledialog.h"
 #include <QtTest>
@@ -10,6 +14,19 @@
 #include <memory>
 
 using namespace zoey;
+namespace {
+template<class T> T *flowField(QDialog *d,const char *name) {
+    auto *view=d->findChild<QGraphicsView *>();
+    if (!view) return nullptr;
+    for (auto *item:view->scene()->items()) {
+        auto *proxy=dynamic_cast<QGraphicsProxyWidget *>(item);
+        if (proxy && proxy->widget())
+            if (auto *result=proxy->widget()->findChild<T *>(name)) return result;
+    }
+    return nullptr;
+}
+}
+
 
 class RuleToolsTest : public QObject {
     Q_OBJECT
@@ -144,10 +161,13 @@ private slots:
         auto *reset=page->findChild<QPushButton *>("resetRuleDialog");
         auto *save=page->findChild<QPushButton *>("saveRuleDraft");
         auto *cancel=page->findChild<QPushButton *>("cancelRuleDraft");
+        auto *editDraft=page->findChild<QPushButton *>("editRuleDraft");
+        auto *editSaved=page->findChild<QPushButton *>("editSavedRule");
+        auto *newVisual=page->findChild<QPushButton *>("newVisualRule");
         auto *rules=page->findChild<QComboBox *>("ruleList");
         auto *toggle=page->findChild<QPushButton *>("toggleRule");
         auto *log=page->findChild<QPlainTextEdit *>("ruleLog");
-        QVERIFY(intent && generate && preview && reset && save && cancel && rules && toggle && log);
+        QVERIFY(intent && generate && preview && reset && save && cancel && editDraft && editSaved && newVisual && rules && toggle && log);
         const auto good=call("edge_rule",R"({"source":"alpha","when_on":true,"target":"beta","on":true})");
         intent->setText("开启后联动另一台");
         calls=QJsonArray{call("clarify_rule",R"({"question":"请明确两个设备 ID"})")};
@@ -198,6 +218,33 @@ private slots:
         generate->click();
         QTRY_VERIFY(save->isVisible());
         QVERIFY(preview->text().contains("09:30"));
+        // The generated rule can be visually corrected without another LLM request.
+        QTimer::singleShot(100,[&] {
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            auto *time=flowField<QTimeEdit>(d,"flowTime");
+            auto *buttons=d->findChild<QDialogButtonBox *>();
+            QVERIFY(time && buttons);
+            auto *view=d->findChild<QGraphicsView *>();
+            QList<ui::RuleFlowCard *> cards;
+            QList<QGraphicsLineItem *> lines;
+            for (auto *item:view->scene()->items()) {
+                if (auto *card=dynamic_cast<ui::RuleFlowCard *>(item)) cards.append(card);
+                if (auto *line=dynamic_cast<QGraphicsLineItem *>(item)) lines.append(line);
+            }
+            QCOMPARE(cards.size(),3);
+            QCOMPARE(lines.size(),2);
+            auto before0=lines.at(0)->line(),before1=lines.at(1)->line();
+            cards.first()->setPos(cards.first()->pos()+QPointF(0,20));
+            QVERIFY(lines.at(0)->line()!=before0 || lines.at(1)->line()!=before1);
+            time->setTime(QTime(21,45));
+            const auto dir=qEnvironmentVariable("ZOEY_PREVIEW");
+            if (!dir.isEmpty()) QVERIFY(d->grab().save(dir+"/rule-flow.png"));
+            buttons->button(QDialogButtonBox::Ok)->click();
+        });
+        editDraft->click();
+        QVERIFY(preview->text().contains("21:45"));
+        QCOMPARE(rules->count(),0);
         cancel->click();
         QCOMPARE(rules->count(),0);
         intent->setText("alpha 开启时打开 beta");
@@ -217,6 +264,45 @@ private slots:
         save->click();
         QCOMPARE(rules->count(),1);
         QVERIFY(rules->currentText().contains("停用"));
+        QVERIFY(editSaved->isEnabled());
+        // Attempt a self-link: acceptance disabled. Correct it, change action,
+        // then cancel to verify the stored rule stays untouched.
+        QTimer::singleShot(100,[&] {
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            auto *target=flowField<QComboBox>(d,"flowTarget");
+            auto *action=flowField<QComboBox>(d,"flowAction");
+            auto *buttons=d->findChild<QDialogButtonBox *>();
+            QVERIFY(target && action && buttons);
+            target->setCurrentIndex(target->findData(QByteArray("alpha")));
+            QVERIFY(!buttons->button(QDialogButtonBox::Ok)->isEnabled());
+            target->setCurrentIndex(target->findData(QByteArray("beta")));
+            QVERIFY(buttons->button(QDialogButtonBox::Ok)->isEnabled());
+            action->setCurrentIndex(1);
+            buttons->button(QDialogButtonBox::Cancel)->click();
+        });
+        editSaved->click();
+        QVERIFY(rules->currentText().contains("打开 beta"));
+        // Changes to a disabled rule persist in place, not as duplicate rules.
+        QTimer::singleShot(100,[] {
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            auto *action=flowField<QComboBox>(d,"flowAction");
+            QVERIFY(action);
+            action->setCurrentIndex(1);
+            d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        editSaved->click();
+        QCOMPARE(rules->count(),1);
+        QVERIFY(rules->currentText().contains("关闭 beta"));
+        QTimer::singleShot(100,[] {
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            flowField<QComboBox>(d,"flowAction")->setCurrentIndex(0);
+            d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        editSaved->click();
+        QVERIFY(rules->currentText().contains("打开 beta"));
         a.request(true);
         QTRY_VERIFY(a.powered() && a.available());
         QVERIFY(!b.powered());
@@ -230,6 +316,17 @@ private slots:
         });
         toggle->click();
         QVERIFY(rules->currentText().contains("已启用"));
+        QVERIFY(editSaved->isEnabled());
+        QCOMPARE(editSaved->text(),QString("查看流程"));
+        QTimer::singleShot(100,[] {
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            auto *target=flowField<QComboBox>(d,"flowTarget");
+            QVERIFY(target && !target->isEnabled());
+            d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        editSaved->click();
+        QVERIFY(rules->currentText().contains("已启用"));
         // A duplicate active condition/action may not become a new draft.
         intent->setText("alpha 开启时打开 beta");
         generate->click();
@@ -240,6 +337,20 @@ private slots:
         a.request(true);
         QTRY_VERIFY_WITH_TIMEOUT(b.powered() && b.available(),7000);
         QVERIFY(log->toPlainText().contains("节点确认已开启"));
+        // Manual visual authoring remains available after the model is gone.
+        QTimer::singleShot(100,[] {
+            auto *d=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            auto *time=flowField<QTimeEdit>(d,"flowTime");
+            auto *target=flowField<QComboBox>(d,"flowTarget");
+            QVERIFY(time && target);
+            time->setTime(QTime(22,10));
+            target->setCurrentIndex(target->findData(QByteArray("beta")));
+            d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        newVisual->click();
+        QCOMPARE(rules->count(),2);
+        QVERIFY(rules->currentText().contains("停用") && rules->currentText().contains("22:10"));
     }
 };
 QTEST_MAIN(RuleToolsTest)

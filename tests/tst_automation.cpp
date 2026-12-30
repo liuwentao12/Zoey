@@ -43,7 +43,17 @@ private slots:
             Automation engine(nodes,"test",report,this);
             QVERIFY(engine.add({QTime(),"alpha",true,"beta",true,false,{}}));
             QVERIFY(!engine.items().first().enabled);
+            Rule edited=engine.items().first();
+            edited.turnOn=false;
+            edited.enabled=true; // replacement cannot enable a rule
+            edited.lastRun=QDate(2090,1,1);
+            QVERIFY(engine.replaceDisabled(0,edited));
+            QVERIFY(!engine.items().first().enabled && !engine.items().first().turnOn);
+            QVERIFY(!engine.items().first().lastRun.isValid());
+            edited.turnOn=true;
+            QVERIFY(engine.replaceDisabled(0,edited));
             QVERIFY(engine.toggle(0));
+            QVERIFY(!engine.replaceDisabled(0,edited));
             QVERIFY(engine.add({now.time(),"alpha",true,"beta",false,false,{}}));
             QVERIFY(engine.toggle(1));
             QVERIFY(engine.add({QTime(),"beta",true,"alpha",true,false,{}}));

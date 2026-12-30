@@ -93,6 +93,15 @@ public:
         save();
         return true;
     }
+    bool replaceDisabled(int i,Rule r) {
+        if (i<0 || i>=rules.size() || rules.at(i).enabled ||
+            !r.valid(nodes.keys()) || !canEnable(rules,r,i)) return false;
+        r.enabled=false;
+        r.lastRun=QDate();
+        rules[i]=r;
+        save();
+        return true;
+    }
     bool toggle(int i) {
         if (i<0 || i>=rules.size()) return false;
         auto &r=rules[i];
