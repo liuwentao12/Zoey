@@ -286,7 +286,7 @@ private slots:
             c.sendMessage("私人消息");
             c.handleReply("好的");
             w.findChild<QPushButton *>("historyButton")->click();
-            QCOMPARE(w.findChild<QListWidget *>()->count(),0);
+            QCOMPARE(w.findChild<QListWidget *>("sessions")->count(),0);
             save->click();
             c.newConversation();
             w.findChild<QPushButton *>("themeButton")->click();
@@ -302,7 +302,7 @@ private slots:
         c.setStatus("模型已就绪");
         QCOMPARE(w.findChild<QPushButton *>("themeButton")->text(),QString("浅色模式"));
         w.findChild<QPushButton *>("historyButton")->click();
-        QCOMPARE(w.findChild<QListWidget *>()->count(),1);
+        QCOMPARE(w.findChild<QListWidget *>("sessions")->count(),1);
         w.findChild<QPushButton *>("resumeButton")->click();
         auto *answer=w.findChild<QLabel *>("answer");
         QVERIFY(answer && answer->textFormat()==Qt::RichText);

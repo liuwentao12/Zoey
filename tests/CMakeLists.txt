@@ -78,3 +78,8 @@ endif()
 add_executable(tst_voice tst_voice.cpp)
 target_link_libraries(tst_voice PRIVATE zoey_core Qt${QT_VERSION_MAJOR}::Test)
 add_test(NAME voice_local_pipeline COMMAND tst_voice)
+
+add_executable(tst_insights tst_insights.cpp)
+target_link_libraries(tst_insights PRIVATE zoey_core zoey_ai Qt${QT_VERSION_MAJOR}::Widgets Qt${QT_VERSION_MAJOR}::Test)
+add_test(NAME proactive_insights COMMAND tst_insights)
+set_tests_properties(proactive_insights PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
