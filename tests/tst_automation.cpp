@@ -58,13 +58,13 @@ private slots:
         QStringList events;
         const QList<Device *> nodes{&a,&b,&c};
         {
-            Automation engine(nodes,"fanout",[&](QString s){events.append(s);});
+            Automation engine(nodes,"fanout",[&](QString s){events.append(s);},this);
             Rule r{QTime(),"alpha",true,"beta",true,false,{}};
             r.additionalActions.append({"gamma",true});
             QVERIFY(engine.add(r));
             QVERIFY(engine.toggle(0));
         }
-        Automation restored(nodes,"fanout",[&](QString s){events.append(s);});
+        Automation restored(nodes,"fanout",[&](QString s){events.append(s);},this);
         QCOMPARE(restored.items().size(),1);
         QVERIFY(restored.items().first().enabled);
         QCOMPARE(restored.items().first().actions().size(),2);
