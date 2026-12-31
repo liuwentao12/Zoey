@@ -165,14 +165,14 @@ public:
         connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
         for (const auto &a:initial.additionalActions) appendAction(a);
         connect(addAction,&QPushButton::clicked,this,[this]{
-            if (!readOnly && extras.size()+1<Rule::MaxActions) {
+            if (!this->readOnly && extras.size()+1<Rule::MaxActions) {
                 appendAction({});
                 view->ensureVisible(extras.last().card);
                 sync();
             }
         });
         connect(removeAction,&QPushButton::clicked,this,[this]{
-            if (readOnly || extras.isEmpty()) return;
+            if (this->readOnly || extras.isEmpty()) return;
             const auto last=extras.takeLast();
             last.card->moved={};
             delete last.line;
