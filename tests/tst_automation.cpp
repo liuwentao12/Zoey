@@ -52,6 +52,44 @@ private slots:
         QVERIFY(!canEnable({fan},cycle));
         QVERIFY(!canEnable({cycle},fan));
     }
+    void compoundLinked() {
+        Device a(QByteArray("alpha")), b(QByteArray("beta")), c(QByteArray("gamma"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.available() && b.available() && c.available(),10000);
+        QStringList events;
+        const QList<Device *> nodes{&a,&b,&c};
+        Rule r{QTime(),"alpha",true,"beta",true,false,{}};
+        r.additionalConditions.append({"gamma",true});
+        QVERIFY(r.valid({"alpha","beta","gamma"}));
+        Rule invalid=r;
+        invalid.additionalConditions.append({"gamma",false});
+        QVERIFY(!invalid.valid({"alpha","beta","gamma"}));
+        invalid=r;
+        invalid.additionalConditions.append({"alpha",true});
+        QVERIFY(!invalid.valid({"alpha","beta","gamma"}));
+        {
+            Automation engine(nodes,"compound",[&](QString s){events.append(s);},this);
+            QVERIFY(engine.add(r));
+            QVERIFY(engine.toggle(0));
+        }
+        Automation engine(nodes,"compound",[&](QString s){events.append(s);},this);
+        QCOMPARE(engine.items().first().additionalConditions.size(),1);
+        QVERIFY(engine.items().first().enabled);
+        a.request(true);
+        QTRY_VERIFY(a.powered() && a.available());
+        QVERIFY(events.join("\n").contains("gamma"));
+        QVERIFY(events.join("\n").contains("条件未满足"));
+        QVERIFY(!b.powered());
+        const auto count=events.size();
+        c.request(true);
+        QTRY_VERIFY(c.powered() && c.available());
+        QCOMPARE(events.size(),count); // guard is not a trigger
+        QVERIFY(!b.powered());
+        a.request(false);
+        QTRY_VERIFY(!a.powered() && a.available());
+        a.request(true);
+        QTRY_VERIFY_WITH_TIMEOUT(b.powered() && b.available(),7000);
+        QVERIFY(events.join("\n").contains("beta · 节点确认已开启"));
+    }
     void fanoutLinked() {
         Device a(QByteArray("alpha")), b(QByteArray("beta")), c(QByteArray("gamma"));
         QTRY_VERIFY_WITH_TIMEOUT(a.available() && b.available() && c.available(),10000);

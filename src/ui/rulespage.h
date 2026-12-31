@@ -227,8 +227,9 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
             "仅提出一条自动化规则草稿，绝不直接执行。仅使用工具参数清单中登记的精确设备 ID。"
             "每天定时使用 daily_rule，状态变化使用 edge_rule；定时条件必须同时提供 source 和 when_on。"
             "同一触发下不同设备的独立开关动作使用 target/on 作为首个动作，其余放 additional_actions 数组；每项 target/on。"
+            "附加 AND 状态条件使用 additional_conditions 数组，每项 source/when_on；只在主触发时判断，不会因附加条件变化触发。"
             "若未明确指定设备 ID、开关状态或时间，或者有多条规则、一次性定时、非开关动作、"
-            "复杂条件、需要动作先后/结果条件或任何不能确定的内容，必须调用 clarify_rule 追问。不要猜测，不要补充未请求的动作。"
+            "OR/否定组合、条件分支、需要动作先后/结果条件或任何不能确定的内容，必须调用 clarify_rule 追问。不要猜测，不要补充未请求的动作。"
             "连续对话时结合最初的用户意图和后续回答；之前助手的文字是澄清问题而不是执行结果。"
             "用户最新明确回答优先，每次仍须使用当前工具中的精确设备 ID。",
             dialog->messages(),ruletools::definitions(*offered));

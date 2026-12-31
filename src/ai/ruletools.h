@@ -50,10 +50,18 @@ inline QJsonArray definitions(const Catalog &devices)
         daily["when_on"]=boolean;
         edge["source"]=id(devices.sources);
         edge["when_on"]=boolean;
+        const QJsonObject conditions{{"type","array"},{"minItems",1},
+            {"maxItems",Rule::MaxAdditionalConditions},
+            {"description","附加 AND 状态条件，均须同时满足；不是触发器；不需要时省略"},
+            {"items",QJsonObject{{"type","object"},
+                {"properties",QJsonObject{{"source",id(devices.sources)},{"when_on",boolean}}},
+                {"required",QJsonArray{"source","when_on"}},{"additionalProperties",false}}}};
+        daily["additional_conditions"]=conditions;
+        edge["additional_conditions"]=conditions;
     }
     QJsonArray result;
     if (!devices.targets.isEmpty()) {
-        result.append(tool("daily_rule","每天固定时间执行一个或多个独立开关动作，可选单个状态条件（source 与 when_on 必须成对）",
+        result.append(tool("daily_rule","每天固定时间执行一个或多个独立开关动作，可选 AND 状态条件（source 与 when_on 必须成对）",
             daily,{"time","target","on"}));
         if (!devices.sources.isEmpty())
             result.append(tool("edge_rule","某设备状态变化到指定状态时执行其他设备的独立开关动作",
@@ -82,7 +90,7 @@ inline bool parse(const QString &name,const QJsonObject &args,const Catalog &dev
         return fail("未识别的规则类型，请明确单条规则。");
     const bool daily=name=="daily_rule";
     const bool guard=args.contains("source") || args.contains("when_on");
-    const int count=(daily ? 3 : 2)+(guard ? 2 : 0)+(args.contains("additional_actions")?1:0);
+    const int count=(daily ? 3 : 2)+(guard ? 2 : 0)+(args.contains("additional_actions")?1:0)+(args.contains("additional_conditions")?1:0);
     if (args.size()!=count || !args.value("target").isString() || !args.value("on").isBool() ||
         (!daily && !guard) || (guard && (!args.value("source").isString() || !args.value("when_on").isBool())))
         return fail("规则参数不完整或包含不支持的字段，请明确时间、设备和开关动作。");
@@ -121,6 +129,22 @@ inline bool parse(const QString &name,const QJsonObject &args,const Catalog &dev
             next.additionalActions.append({id.toLatin1(),a.value("on").toBool()});
         }
     }
+    if (args.contains("additional_conditions")) {
+        const auto conditions=args.value("additional_conditions").toArray();
+        if (conditions.isEmpty() || conditions.size()>Rule::MaxAdditionalConditions)
+            return fail("附加条件须包含 1 至 4 个设备状态条件。");
+        QSet<QString> seen;
+        if (guard) seen.insert(source);
+        for (const auto &entry:conditions) {
+            const auto c=entry.toObject();
+            const auto id=c.value("source").toString();
+            if (c.size()!=2 || !c.value("source").isString() || !c.value("when_on").isBool() ||
+                !devices.sources.contains(id) || seen.contains(id))
+                return fail("附加条件包含重复、未知或不支持的设备状态。");
+            seen.insert(id);
+            next.additionalConditions.append({id.toLatin1(),c.value("when_on").toBool()});
+        }
+    }
     if (draft) *draft=next;
     if (error) error->clear();
     return true;
@@ -129,6 +153,8 @@ inline bool parse(const QString &name,const QJsonObject &args,const Catalog &dev
 inline bool current(const Rule &rule,const Catalog &devices)
 {
     if (!rule.source.isEmpty() && !devices.sources.contains(QString::fromLatin1(rule.source))) return false;
+    for (const auto &c:rule.additionalConditions)
+        if (!devices.sources.contains(QString::fromLatin1(c.source))) return false;
     for (const auto &a:rule.actions())
         if (!devices.targets.contains(QString::fromLatin1(a.target))) return false;
     return true;

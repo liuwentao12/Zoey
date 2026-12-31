@@ -12,6 +12,10 @@ struct RuleAction {
     QByteArray target;
     bool turnOn = true;
 };
+struct RuleCondition {
+    QByteArray source;
+    bool whenOn=true;
+};
 struct Rule {
     // Invalid time means an edge-triggered rule. A timed rule may also have a guard.
     QTime time;
@@ -23,6 +27,8 @@ struct Rule {
     QDate lastRun;
     static constexpr int MaxActions=8;
     QList<RuleAction> additionalActions;
+    static constexpr int MaxAdditionalConditions=4;
+    QList<RuleCondition> additionalConditions;
     QList<RuleAction> actions() const {
         QList<RuleAction> result{{target,turnOn}};
         result.append(additionalActions);
@@ -36,7 +42,13 @@ struct Rule {
     }
     bool valid(const QList<QByteArray> &ids) const {
         if ((!scheduled() && source.isEmpty()) || (!source.isEmpty() && !ids.contains(source)) ||
-            additionalActions.size()>=MaxActions) return false;
+            additionalActions.size()>=MaxActions || additionalConditions.size()>MaxAdditionalConditions) return false;
+        QSet<QByteArray> conditions;
+        if (!source.isEmpty()) conditions.insert(source);
+        for (const auto &c:additionalConditions) {
+            if (!Device::validId(c.source) || !ids.contains(c.source) || conditions.contains(c.source)) return false;
+            conditions.insert(c.source);
+        }
         QSet<QByteArray> seen;
         for (const auto &a:actions()) {
             if (!Device::validId(a.target) || !ids.contains(a.target) || seen.contains(a.target) ||
@@ -49,6 +61,8 @@ struct Rule {
         QString trigger = scheduled() ? "每天 "+time.toString("HH:mm") : "当";
         if (!source.isEmpty()) trigger += " " + QString::fromLatin1(source) +
             (whenOn ? " 开启" : " 关闭");
+        for (const auto &c:additionalConditions)
+            trigger+=" 且 "+QString::fromLatin1(c.source)+(c.whenOn?" 开启":" 关闭");
         QStringList outputs;
         for (const auto &a:actions())
             outputs.append((a.turnOn ? "打开 " : "关闭 ")+QString::fromLatin1(a.target));
@@ -156,6 +170,13 @@ private:
             report(text+" · 条件未满足");
             return;
         }
+        for (const auto &c:r.additionalConditions) {
+            auto *guard=nodes.value(c.source);
+            if (!guard || !guard->online() || guard->powered()!=c.whenOn) {
+                report(text+" · 条件未满足："+QString::fromLatin1(c.source));
+                return;
+            }
+        }
         // Each output is independent: failure or no-op at one target does not
         // suppress the others. Device owns the individual request/ack deadline.
         for (const auto &a:r.actions()) {
@@ -188,6 +209,13 @@ private:
                     actions.append(QVariantMap{{"target",a.target},{"turnOn",a.turnOn}});
                 row["additionalActions"]=actions;
             }
+            if (!r.additionalConditions.isEmpty()) {
+                row["kind"]=row.value("kind").toString()+"_guarded";
+                QVariantList conditions;
+                for (const auto &c:r.additionalConditions)
+                    conditions.append(QVariantMap{{"source",c.source},{"whenOn",c.whenOn}});
+                row["additionalConditions"]=conditions;
+            }
             rows.append(row);
         }
         QSettings settings;
@@ -205,9 +233,11 @@ private:
                 m.value("turnOn").toBool(),m.value("enabled").toBool(),m.value("last").toDate()};
             const QString kind=r.scheduled()?"daily":"edge";
             const auto storedKind=m.value("kind").toString();
-            if ((storedKind!=kind && storedKind!=kind+"_multi") ||
+            const bool multi=storedKind==kind+"_multi" || storedKind==kind+"_multi_guarded";
+            const bool guarded=storedKind==kind+"_guarded" || storedKind==kind+"_multi_guarded";
+            if ((storedKind!=kind && !multi && !guarded) ||
                 !m.contains("turnOn") || !m.contains("whenOn") || !m.contains("source")) continue;
-            if (storedKind==kind+"_multi") {
+            if (multi) {
                 const auto actions=m.value("additionalActions").toList();
                 if (actions.isEmpty() || actions.size()>=Rule::MaxActions) continue;
                 bool malformed=false;
@@ -223,6 +253,22 @@ private:
                 }
                 if (malformed) continue;
             } else if (m.contains("additionalActions")) continue;
+            if (guarded) {
+                const auto conditions=m.value("additionalConditions").toList();
+                if (conditions.isEmpty() || conditions.size()>Rule::MaxAdditionalConditions) continue;
+                bool malformed=false;
+                for (const auto &entry:conditions) {
+                    const auto c=entry.toMap();
+                    if (c.size()!=2 || !c.contains("source") ||
+                        c.value("whenOn").type()!=QVariant::Bool ||
+                        !Device::validId(c.value("source").toByteArray())) {
+                        malformed=true;
+                        break;
+                    }
+                    r.additionalConditions.append({c.value("source").toByteArray(),c.value("whenOn").toBool()});
+                }
+                if (malformed) continue;
+            } else if (m.contains("additionalConditions")) continue;
             if (!r.valid(nodes.keys()) || !canEnable(rules,r)) r.enabled=false;
             rules.append(r);
         }
