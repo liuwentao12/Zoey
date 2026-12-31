@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QQueue>
+#include <QPushButton>
 #include <QSettings>
 #include <QVariant>
 #include <QThread>
@@ -23,7 +24,11 @@ public:
     InsightPanel(const ModelConfig &config,std::function<bool()> idle,
                  std::function<void(int)> badge,QWidget *parent=nullptr)
         : QWidget(parent),config(config),idle(std::move(idle)),badge(std::move(badge)),
-          detector(QThread::idealThreadCount())
+          detector(QThread::idealThreadCount()),
+          historyKey("insights/history/v1/"+(qEnvironmentVariableIsSet("ZOEY_SIMULATED")?
+              QString("simulation"):QString::fromLatin1(
+                  (qEnvironmentVariable("ZOEY_MQTT_HOST","127.0.0.1")+":"+
+                   qEnvironmentVariable("ZOEY_MQTT_PORT","1883")).toUtf8().toHex())))
     {
         auto *layout=new QVBoxLayout(this);
         layout->setContentsMargins(0,0,0,0);
@@ -36,6 +41,9 @@ public:
         automatic->setChecked(QSettings().value("insights/autoAnalysis",true).toBool());
         row->addWidget(status,1);
         row->addWidget(automatic);
+        clearHistory=new QPushButton("清除上次历史");
+        clearHistory->setObjectName("insightClearHistory");
+        row->addWidget(clearHistory);
         layout->addLayout(row);
         events=new QListWidget;
         events->setObjectName("insightEvents");
@@ -43,6 +51,15 @@ public:
         events->setMinimumHeight(88);
         events->setMaximumHeight(170);
         layout->addWidget(events);
+        restoreHistory();
+        connect(clearHistory,&QPushButton::clicked,this,[this]{
+            // Keep all current-session records, especially active events and
+            // any in-flight analysis. Only discard records from older runs.
+            for (int i=events->count()-1;i>=0;--i)
+                if (events->item(i)->data(HistoricalRole).toBool()) delete events->takeItem(i);
+            saveHistory();
+            refreshStatus();
+        });
         client=new AiClient(config,this);
         connect(client,&AiClient::replyReceived,this,[this](QString text) {
             complete("本地 AI 建议："+text.simplified().left(180));
@@ -106,10 +123,52 @@ public:
 
 private:
     struct Pending { quint64 id; QString key,evidence; };
+    enum RecordRole { TimeRole=Qt::UserRole+1, EvidenceRole, AdviceRole, HistoricalRole };
+    static void renderRecord(QListWidgetItem *item) {
+        const auto stamp=item->data(TimeRole).toDateTime().toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
+        const QString prefix=item->data(HistoricalRole).toBool()?"历史 · ":"";
+        QString line=prefix+stamp+"  "+item->data(EvidenceRole).toString();
+        const auto advice=item->data(AdviceRole).toString();
+        if (!advice.isEmpty()) line+="\n"+advice+"（针对触发时的观察）";
+        item->setText(line);
+    }
+    QListWidgetItem *record(const QDateTime &stamp,const QString &evidence,const QString &advice,bool historical) {
+        auto *item=new QListWidgetItem;
+        item->setData(Qt::UserRole,QVariant::fromValue(++sequence));
+        item->setData(TimeRole,stamp);
+        item->setData(EvidenceRole,evidence);
+        item->setData(AdviceRole,advice);
+        item->setData(HistoricalRole,historical);
+        renderRecord(item);
+        return item;
+    }
+    void restoreHistory() {
+        const auto rows=QSettings().value(historyKey).toList();
+        for (const auto &row:rows) {
+            if (events->count()>=30) break;
+            const auto m=row.toMap();
+            const auto stamp=m.value("time").toDateTime();
+            const auto evidence=m.value("evidence").toString();
+            const auto advice=m.value("advice").toString();
+            if (!stamp.isValid() || evidence.isEmpty() || evidence.size()>512 || advice.size()>256) continue;
+            events->addItem(record(stamp,evidence,advice,true));
+        }
+    }
+    void saveHistory() {
+        QVariantList rows;
+        for (int i=0;i<events->count();++i) {
+            const auto *item=events->item(i);
+            rows.append(QVariantMap{{"time",item->data(TimeRole)},
+                {"evidence",item->data(EvidenceRole)},{"advice",item->data(AdviceRole)}});
+        }
+        QSettings settings;
+        settings.setValue(historyKey,rows);
+        settings.sync();
+        historyError=settings.status()!=QSettings::NoError;
+    }
     quint64 append(const QString &message) {
-        const auto id=++sequence;
-        auto *item=new QListWidgetItem(QDateTime::currentDateTime().toString("HH:mm:ss")+"  "+message);
-        item->setData(Qt::UserRole,QVariant::fromValue(id));
+        auto *item=record(QDateTime::currentDateTimeUtc(),message,{},false);
+        const auto id=item->data(Qt::UserRole).toULongLong();
         events->insertItem(0,item);
         while (events->count()>30) {
             int oldest=events->count()-1;
@@ -117,6 +176,7 @@ private:
             while (oldest>0 && protectedIds.contains(events->item(oldest)->data(Qt::UserRole).toULongLong())) --oldest;
             delete events->takeItem(oldest);
         }
+        saveHistory();
         return id;
     }
     QListWidgetItem *find(quint64 id) const {
@@ -143,10 +203,19 @@ private:
         else if (!automatic->isChecked()) detail=" · AI 已暂停";
         else if (!pending.isEmpty()) detail=" · 待空闲模型";
         else detail=" · 监控中";
+        if (historyError) detail+=" · 历史存储失败";
         status->setText(QString("主动感知 · %1 项活动异常").arg(active.size())+detail);
+        bool hasHistory=false;
+        for (int i=0;i<events->count();++i)
+            if (events->item(i)->data(HistoricalRole).toBool()) { hasHistory=true; break; }
+        clearHistory->setEnabled(hasHistory);
     }
     void complete(const QString &text) {
-        if (auto *item=find(inflight)) item->setText(item->text()+"\n"+text+"（针对触发时的观察）");
+        if (auto *item=find(inflight)) {
+            item->setData(AdviceRole,text);
+            renderRecord(item);
+            saveHistory();
+        }
         inflight=0;
         refreshStatus();
     }
@@ -155,6 +224,9 @@ private:
     const std::function<bool()> idle;
     const std::function<void(int)> badge;
     AnomalyDetector detector;
+    const QString historyKey;
+    bool historyError=false;
+    QPushButton *clearHistory=nullptr;
     QLabel *status=nullptr;
     QCheckBox *automatic=nullptr;
     QListWidget *events=nullptr;
