@@ -35,7 +35,13 @@ inline QJsonArray definitions(const Catalog &devices)
             {"name",name},{"description",description},{"parameters",QJsonObject{
                 {"type","object"},{"properties",props},{"required",required},{"additionalProperties",false}}}}}};
     };
-    const QJsonObject actions{{"target",id(devices.targets)},{"on",boolean}};
+    const QJsonObject actionItem{{"type","object"},
+        {"properties",QJsonObject{{"target",id(devices.targets)},{"on",boolean}}},
+        {"required",QJsonArray{"target","on"}},{"additionalProperties",false}};
+    const QJsonObject actions{{"target",id(devices.targets)},{"on",boolean},
+        {"additional_actions",QJsonObject{{"type","array"},{"items",actionItem},
+            {"minItems",1},{"maxItems",Rule::MaxActions-1},
+            {"description","其他独立开关动作；不同设备，不可与首个 target 重复；不需要时省略"}}}};
     auto daily=actions;
     daily["time"]=QJsonObject{{"type","string"},{"description","24 小时制，HH:mm"}};
     QJsonObject edge=actions;
@@ -47,10 +53,10 @@ inline QJsonArray definitions(const Catalog &devices)
     }
     QJsonArray result;
     if (!devices.targets.isEmpty()) {
-        result.append(tool("daily_rule","每天固定时间执行一个开关动作，可选单个状态条件（source 与 when_on 必须成对）",
+        result.append(tool("daily_rule","每天固定时间执行一个或多个独立开关动作，可选单个状态条件（source 与 when_on 必须成对）",
             daily,{"time","target","on"}));
         if (!devices.sources.isEmpty())
-            result.append(tool("edge_rule","某设备状态变化到指定状态时执行另一个设备的开关动作",
+            result.append(tool("edge_rule","某设备状态变化到指定状态时执行其他设备的独立开关动作",
                 edge,{"source","when_on","target","on"}));
     }
     result.append(tool("clarify_rule","设备、时间、动作、条件不明确，或要求不受支持时，请用户澄清",
@@ -76,7 +82,7 @@ inline bool parse(const QString &name,const QJsonObject &args,const Catalog &dev
         return fail("未识别的规则类型，请明确单条规则。");
     const bool daily=name=="daily_rule";
     const bool guard=args.contains("source") || args.contains("when_on");
-    const int count=(daily ? 3 : 2)+(guard ? 2 : 0);
+    const int count=(daily ? 3 : 2)+(guard ? 2 : 0)+(args.contains("additional_actions")?1:0);
     if (args.size()!=count || !args.value("target").isString() || !args.value("on").isBool() ||
         (!daily && !guard) || (guard && (!args.value("source").isString() || !args.value("when_on").isBool())))
         return fail("规则参数不完整或包含不支持的字段，请明确时间、设备和开关动作。");
@@ -100,6 +106,21 @@ inline bool parse(const QString &name,const QJsonObject &args,const Catalog &dev
         next.source=source.toLatin1();
         next.whenOn=args.value("when_on").toBool();
     }
+    if (args.contains("additional_actions")) {
+        const auto extras=args.value("additional_actions").toArray();
+        if (extras.isEmpty() || extras.size()>=Rule::MaxActions)
+            return fail("附加动作须包含 1 至 7 个有效开关动作。");
+        QSet<QString> seen{target};
+        for (const auto &entry:extras) {
+            const auto a=entry.toObject();
+            const auto id=a.value("target").toString();
+            if (a.size()!=2 || !a.value("target").isString() || !a.value("on").isBool() ||
+                !devices.targets.contains(id) || seen.contains(id) || (!daily && id==source))
+                return fail("附加动作包含重复、未知、不支持或自联动的设备。");
+            seen.insert(id);
+            next.additionalActions.append({id.toLatin1(),a.value("on").toBool()});
+        }
+    }
     if (draft) *draft=next;
     if (error) error->clear();
     return true;
@@ -107,7 +128,9 @@ inline bool parse(const QString &name,const QJsonObject &args,const Catalog &dev
 
 inline bool current(const Rule &rule,const Catalog &devices)
 {
-    return devices.targets.contains(QString::fromLatin1(rule.target)) &&
-        (rule.source.isEmpty() || devices.sources.contains(QString::fromLatin1(rule.source)));
+    if (!rule.source.isEmpty() && !devices.sources.contains(QString::fromLatin1(rule.source))) return false;
+    for (const auto &a:rule.actions())
+        if (!devices.targets.contains(QString::fromLatin1(a.target))) return false;
+    return true;
 }
 }

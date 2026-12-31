@@ -4,9 +4,14 @@
 #include <QSettings>
 #include <QSet>
 #include <QMap>
+#include <QStringList>
 #include <functional>
 
 namespace zoey {
+struct RuleAction {
+    QByteArray target;
+    bool turnOn = true;
+};
 struct Rule {
     // Invalid time means an edge-triggered rule. A timed rule may also have a guard.
     QTime time;
@@ -16,6 +21,13 @@ struct Rule {
     bool turnOn = true;
     bool enabled = false;
     QDate lastRun;
+    static constexpr int MaxActions=8;
+    QList<RuleAction> additionalActions;
+    QList<RuleAction> actions() const {
+        QList<RuleAction> result{{target,turnOn}};
+        result.append(additionalActions);
+        return result;
+    }
 
     bool scheduled() const { return time.isValid(); }
     bool due(const QDateTime &now) const {
@@ -23,25 +35,38 @@ struct Rule {
             now.time().hour()==time.hour() && now.time().minute()==time.minute();
     }
     bool valid(const QList<QByteArray> &ids) const {
-        return ids.contains(target) && (scheduled() || !source.isEmpty()) &&
-            (source.isEmpty() || ids.contains(source)) && (scheduled() || source!=target);
+        if ((!scheduled() && source.isEmpty()) || (!source.isEmpty() && !ids.contains(source)) ||
+            additionalActions.size()>=MaxActions) return false;
+        QSet<QByteArray> seen;
+        for (const auto &a:actions()) {
+            if (!Device::validId(a.target) || !ids.contains(a.target) || seen.contains(a.target) ||
+                (!scheduled() && source==a.target)) return false;
+            seen.insert(a.target);
+        }
+        return true;
     }
     QString summary() const {
         QString trigger = scheduled() ? "每天 "+time.toString("HH:mm") : "当";
         if (!source.isEmpty()) trigger += " " + QString::fromLatin1(source) +
             (whenOn ? " 开启" : " 关闭");
-        return trigger + (turnOn ? " → 打开 " : " → 关闭 ") + QString::fromLatin1(target);
+        QStringList outputs;
+        for (const auto &a:actions())
+            outputs.append((a.turnOn ? "打开 " : "关闭 ")+QString::fromLatin1(a.target));
+        return trigger+" → "+outputs.join("；");
     }
 };
 
 inline bool canEnable(const QList<Rule> &rules, const Rule &next, int skip=-1)
 {
-    QSet<QByteArray> reached{next.target};
+    QSet<QByteArray> reached;
+    for (const auto &a:next.actions()) reached.insert(a.target);
     for (int i=0;i<rules.size();++i) {
         const auto &r = rules.at(i);
         if (i==skip || !r.enabled) continue;
-        if (r.target==next.target && (r.scheduled()==next.scheduled()) && (r.scheduled() ? r.time.toString("HH:mm")==next.time.toString("HH:mm") :
-            (r.source==next.source && r.whenOn==next.whenOn))) return false;
+        if (r.scheduled()==next.scheduled() && (r.scheduled() ? r.time.toString("HH:mm")==next.time.toString("HH:mm") :
+            (r.source==next.source && r.whenOn==next.whenOn)))
+            for (const auto &a:r.actions())
+                if (reached.contains(a.target)) return false;
     }
     if (next.scheduled()) return true;
     int size;
@@ -50,7 +75,7 @@ inline bool canEnable(const QList<Rule> &rules, const Rule &next, int skip=-1)
         for (int i=0;i<rules.size();++i) {
             const auto &r=rules.at(i);
             if (i!=skip && r.enabled && !r.scheduled() && reached.contains(r.source))
-                reached.insert(r.target);
+                for (const auto &a:r.actions()) reached.insert(a.target);
         }
     } while (size != reached.size());
     return !reached.contains(next.source);
@@ -127,25 +152,44 @@ private:
     void dispatch(const Rule &r) {
         const auto text = r.summary();
         auto *source=nodes.value(r.source);
-        auto *target=nodes.value(r.target);
         if (!r.source.isEmpty() && (!source || !source->online() || source->powered()!=r.whenOn)) {
             report(text+" · 条件未满足");
-        } else if (!target || !target->available()) {
-            report(text+" · 目标离线、忙碌或只读，跳过");
-        } else if (target->powered()==r.turnOn) {
-            report(text+" · 已是目标状态");
-        } else {
-            pending[r.target]=text;
-            report(text+" · 等待回执");
-            target->request(r.turnOn);
+            return;
+        }
+        // Each output is independent: failure or no-op at one target does not
+        // suppress the others. Device owns the individual request/ack deadline.
+        for (const auto &a:r.actions()) {
+            auto *target=nodes.value(a.target);
+            const auto detail=text+" · "+QString::fromLatin1(a.target);
+            if (!target || !target->available()) {
+                report(detail+" · 目标离线、忙碌或只读，跳过");
+            } else if (target->powered()==a.turnOn) {
+                report(detail+" · 已是目标状态");
+            } else {
+                pending[a.target]=detail;
+                report(detail+" · 等待回执");
+                target->request(a.turnOn);
+            }
         }
     }
     void save() {
         QVariantList rows;
-        for (const auto &r : rules) rows.append(QVariantMap{
-            {"kind",r.scheduled()?"daily":"edge"},{"time",r.time},{"source",r.source},
-            {"whenOn",r.whenOn},{"target",r.target},{"turnOn",r.turnOn},
-            {"enabled",r.enabled},{"last",r.lastRun}});
+        for (const auto &r : rules) {
+            QString kind=r.scheduled()?"daily":"edge";
+            QVariantMap row{{"kind",kind},{"time",r.time},{"source",r.source},
+                {"whenOn",r.whenOn},{"target",r.target},{"turnOn",r.turnOn},
+                {"enabled",r.enabled},{"last",r.lastRun}};
+            if (!r.additionalActions.isEmpty()) {
+                // Old versions ignore unknown kinds instead of executing only
+                // the first output of a multi-action rule.
+                row["kind"]=kind+"_multi";
+                QVariantList actions;
+                for (const auto &a:r.additionalActions)
+                    actions.append(QVariantMap{{"target",a.target},{"turnOn",a.turnOn}});
+                row["additionalActions"]=actions;
+            }
+            rows.append(row);
+        }
         QSettings settings;
         settings.setValue(key,rows);
         settings.sync();
@@ -159,8 +203,26 @@ private:
             Rule r{m.value("time").toTime(),m.value("source").toByteArray(),
                 m.value("whenOn").toBool(),m.value("target").toByteArray(),
                 m.value("turnOn").toBool(),m.value("enabled").toBool(),m.value("last").toDate()};
-            if (m.value("kind").toString()!=(r.scheduled()?"daily":"edge") ||
+            const QString kind=r.scheduled()?"daily":"edge";
+            const auto storedKind=m.value("kind").toString();
+            if ((storedKind!=kind && storedKind!=kind+"_multi") ||
                 !m.contains("turnOn") || !m.contains("whenOn") || !m.contains("source")) continue;
+            if (storedKind==kind+"_multi") {
+                const auto actions=m.value("additionalActions").toList();
+                if (actions.isEmpty() || actions.size()>=Rule::MaxActions) continue;
+                bool malformed=false;
+                for (const auto &entry:actions) {
+                    const auto a=entry.toMap();
+                    if (a.size()!=2 || !a.contains("target") ||
+                        a.value("turnOn").type()!=QVariant::Bool ||
+                        !Device::validId(a.value("target").toByteArray())) {
+                        malformed=true;
+                        break;
+                    }
+                    r.additionalActions.append({a.value("target").toByteArray(),a.value("turnOn").toBool()});
+                }
+                if (malformed) continue;
+            } else if (m.contains("additionalActions")) continue;
             if (!r.valid(nodes.keys()) || !canEnable(rules,r)) r.enabled=false;
             rules.append(r);
         }

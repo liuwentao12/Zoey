@@ -31,6 +31,60 @@ private slots:
         ab.target="a";
         QVERIFY(!ab.valid({"a"}));
     }
+    void fanoutGuards() {
+        Rule fan{QTime(), "a", true, "b", true, false, {}};
+        fan.additionalActions.append({"c", false});
+        QVERIFY(fan.valid({"a","b","c","d"}));
+        QCOMPARE(fan.actions().size(),2);
+        QVERIFY(fan.summary().contains("关闭 c"));
+        Rule duplicate=fan;
+        duplicate.additionalActions.append({"b",false});
+        QVERIFY(!duplicate.valid({"a","b","c"}));
+        duplicate=fan;
+        duplicate.additionalActions.append({"a",true});
+        QVERIFY(!duplicate.valid({"a","b","c"}));
+        QVERIFY(!fan.valid({"a","b"}));
+        Rule conflict{QTime(),"a",true,"c",true,true,{}};
+        QVERIFY(!canEnable({conflict},fan));
+        fan.enabled=true;
+        QVERIFY(!canEnable({fan},conflict));
+        Rule cycle{QTime(),"c",true,"a",true,true,{}};
+        QVERIFY(!canEnable({fan},cycle));
+        QVERIFY(!canEnable({cycle},fan));
+    }
+    void fanoutLinked() {
+        Device a(QByteArray("alpha")), b(QByteArray("beta")), c(QByteArray("gamma"));
+        QTRY_VERIFY_WITH_TIMEOUT(a.available() && b.available() && c.available(),10000);
+        QStringList events;
+        const QList<Device *> nodes{&a,&b,&c};
+        {
+            Automation engine(nodes,"fanout",[&](QString s){events.append(s);},this);
+            Rule r{QTime(),"alpha",true,"beta",true,false,{}};
+            r.additionalActions.append({"gamma",true});
+            QVERIFY(engine.add(r));
+            QVERIFY(engine.toggle(0));
+        }
+        Automation restored(nodes,"fanout",[&](QString s){events.append(s);},this);
+        QCOMPARE(restored.items().size(),1);
+        QVERIFY(restored.items().first().enabled);
+        QCOMPARE(restored.items().first().actions().size(),2);
+        QVERIFY(!b.powered() && !c.powered());
+        a.request(true);
+        QTRY_VERIFY_WITH_TIMEOUT(b.powered() && b.available() && c.powered() && c.available(),7000);
+        QVERIFY(events.join("\n").contains("beta · 节点确认已开启"));
+        QVERIFY(events.join("\n").contains("gamma · 节点确认已开启"));
+        // A no-op output must not suppress the remaining action.
+        QVERIFY(restored.toggle(0));
+        Rule next{QTime(),"alpha",false,"beta",true,false,{}};
+        next.additionalActions.append({"gamma",false});
+        QVERIFY(restored.add(next));
+        QVERIFY(restored.toggle(1));
+        a.request(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!c.powered() && c.available(),7000);
+        QVERIFY(b.powered());
+        QVERIFY(events.join("\n").contains("beta · 已是目标状态"));
+        QVERIFY(events.join("\n").contains("gamma · 节点确认已关闭"));
+    }
     void linked() {
         Device a(QByteArray("alpha")), b(QByteArray("beta"));
         QTRY_VERIFY_WITH_TIMEOUT(a.available() && b.available(),10000);
