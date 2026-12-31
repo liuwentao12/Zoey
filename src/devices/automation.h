@@ -162,34 +162,78 @@ public:
             dispatch(r);
         }
     }
-private:
-    void dispatch(const Rule &r) {
-        const auto text = r.summary();
-        auto *source=nodes.value(r.source);
-        if (!r.source.isEmpty() && (!source || !source->online() || source->powered()!=r.whenOn)) {
-            report(text+" · 条件未满足");
-            return;
-        }
-        for (const auto &c:r.additionalConditions) {
-            auto *guard=nodes.value(c.source);
-            if (!guard || !guard->online() || guard->powered()!=c.whenOn) {
-                report(text+" · 条件未满足："+QString::fromLatin1(c.source));
-                return;
+    // A snapshot check only: neither the timer nor the rule's enable state
+    // is touched, and this path must never issue a device request.
+    QStringList preview(const Rule &r,int skip=-1) const {
+        if (!r.valid(nodes.keys())) return {"规则无效：请核对登记设备和条件。"};
+        if (!canEnable(rules,r,skip)) return {"规则与已启用规则冲突或形成循环。"};
+        const auto failure=guardFailure(r);
+        if (!failure.isEmpty()) return {failure,"全部动作将跳过。"};
+        QStringList result;
+        for (const auto &a:r.actions()) {
+            const auto id=QString::fromLatin1(a.target);
+            switch (readiness(a)) {
+            case Readiness::Unavailable:
+                result.append(id+" · 目标离线、忙碌或只读，跳过");
+                break;
+            case Readiness::Already:
+                result.append(id+" · 已是目标状态");
+                break;
+            case Readiness::Ready:
+                result.append(id+(a.turnOn?" · 若触发将请求开启":" · 若触发将请求关闭"));
+                break;
             }
         }
-        // Each output is independent: failure or no-op at one target does not
-        // suppress the others. Device owns the individual request/ack deadline.
+        return result;
+    }
+private:
+    enum class Readiness { Unavailable, Already, Ready };
+    Readiness readiness(const RuleAction &a) const {
+        const auto *target=nodes.value(a.target);
+        if (!target || !target->available()) return Readiness::Unavailable;
+        return target->powered()==a.turnOn?Readiness::Already:Readiness::Ready;
+    }
+    QString guardFailure(const Rule &r) const {
+        const auto inspect=[this](const QByteArray &id,bool wanted)->QString {
+            const auto *node=nodes.value(id);
+            const auto name=QString::fromLatin1(id);
+            if (!node || !node->online()) return "条件未满足："+name+" 离线或状态未知";
+            if (node->powered()!=wanted) return "条件未满足："+name+
+                (node->powered()?" 当前开启":" 当前关闭")+(wanted?"，需要开启":"，需要关闭");
+            return {};
+        };
+        if (!r.source.isEmpty()) {
+            const auto failure=inspect(r.source,r.whenOn);
+            if (!failure.isEmpty()) return failure;
+        }
+        for (const auto &c:r.additionalConditions) {
+            const auto failure=inspect(c.source,c.whenOn);
+            if (!failure.isEmpty()) return failure;
+        }
+        return {};
+    }
+    void dispatch(const Rule &r) {
+        const auto text=r.summary();
+        const auto failure=guardFailure(r);
+        if (!failure.isEmpty()) {
+            report(text+" · "+failure);
+            return;
+        }
+        // Each output is independent and checked immediately before sending.
         for (const auto &a:r.actions()) {
-            auto *target=nodes.value(a.target);
             const auto detail=text+" · "+QString::fromLatin1(a.target);
-            if (!target || !target->available()) {
+            switch (readiness(a)) {
+            case Readiness::Unavailable:
                 report(detail+" · 目标离线、忙碌或只读，跳过");
-            } else if (target->powered()==a.turnOn) {
+                break;
+            case Readiness::Already:
                 report(detail+" · 已是目标状态");
-            } else {
+                break;
+            case Readiness::Ready:
                 pending[a.target]=detail;
                 report(detail+" · 等待回执");
-                target->request(a.turnOn);
+                nodes.value(a.target)->request(a.turnOn);
+                break;
             }
         }
     }
