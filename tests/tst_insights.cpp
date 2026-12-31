@@ -47,6 +47,58 @@ private slots:
         QVERIFY(!events[0].raised && events[0].metric==AnomalyMetric::Load);
     }
 
+    void history() {
+        QTemporaryDir settings;
+        QVERIFY(settings.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings.path());
+        QCoreApplication::setOrganizationName("InsightHistoryTest");
+        ModelConfig config;
+        int active=0;
+        {
+            ui::InsightPanel panel(config,[]{return false;},[&](int n){active=n;});
+            panel.observeDevice("history-node",true);
+            panel.observeDevice("history-node",false);
+            QCOMPARE(active,1);
+            panel.observeDevice("history-node",true);
+            QCOMPARE(active,0);
+        }
+        {
+            ui::InsightPanel panel(config,[]{return false;},[&](int n){active=n;});
+            auto *list=panel.findChild<QListWidget *>("insightEvents");
+            auto *clear=panel.findChild<QPushButton *>("insightClearHistory");
+            QVERIFY(list && clear);
+            QCOMPARE(list->count(),2);
+            QCOMPARE(active,0);
+            QVERIFY(list->item(0)->text().contains("历史") && list->item(0)->text().contains("恢复"));
+            QVERIFY(list->item(1)->text().contains("history-node"));
+            panel.observeDevice("history-node",false); // no stale online baseline
+            QCOMPARE(active,0);
+            QCOMPARE(list->count(),2);
+            panel.observeDevice("current-node",true);
+            panel.observeDevice("current-node",false);
+            QCOMPARE(active,1);
+            QCOMPARE(list->count(),3);
+            clear->click();
+            QCOMPARE(list->count(),1);
+            QCOMPARE(active,1);
+            QVERIFY(list->item(0)->text().contains("current-node"));
+        }
+        ui::InsightPanel panel(config,[]{return false;},[&](int n){active=n;});
+        auto *list=panel.findChild<QListWidget *>("insightEvents");
+        QCOMPARE(list->count(),1);
+        QCOMPARE(active,0);
+        QVERIFY(list->item(0)->text().contains("历史") && list->item(0)->text().contains("current-node"));
+        const bool wasSimulation=qEnvironmentVariableIsSet("ZOEY_SIMULATED");
+        const auto previous=qgetenv("ZOEY_SIMULATED");
+        if (wasSimulation) qunsetenv("ZOEY_SIMULATED"); else qputenv("ZOEY_SIMULATED","1");
+        {
+            ui::InsightPanel isolated(config,[]{return false;},[](int){});
+            QCOMPARE(isolated.findChild<QListWidget *>("insightEvents")->count(),0);
+        }
+        if (wasSimulation) qputenv("ZOEY_SIMULATED",previous); else qunsetenv("ZOEY_SIMULATED");
+    }
+
     void proactive() {
         QTemporaryDir settings;
         QVERIFY(settings.isValid());
@@ -119,6 +171,13 @@ private slots:
         QVERIFY(list->item(0)->text().contains("恢复"));
         automatic->setChecked(true);
         panel.analyzeIfReady(); // recovered event may not get a new AI request
+        QCOMPARE(requests,1);
+        // Restored suggestions are historical text only, never re-queued.
+        ui::InsightPanel reopened(config,[]{return true;},[](int){});
+        auto *history=reopened.findChild<QListWidget *>("insightEvents");
+        QCOMPARE(history->count(),3);
+        QVERIFY(history->item(2)->text().contains("历史") && history->item(2)->text().contains("检查进程占用"));
+        reopened.analyzeIfReady();
         QCOMPARE(requests,1);
     }
 };
