@@ -229,13 +229,15 @@ private slots:
         auto *save=page->findChild<QPushButton *>("saveRuleDraft");
         auto *cancel=page->findChild<QPushButton *>("cancelRuleDraft");
         auto *editDraft=page->findChild<QPushButton *>("editRuleDraft");
+        auto *checkDraft=page->findChild<QPushButton *>("previewRuleDraft");
+        auto *checkSaved=page->findChild<QPushButton *>("previewSavedRule");
         auto *editSaved=page->findChild<QPushButton *>("editSavedRule");
         auto *recordRule=page->findChild<QPushButton *>("recordRuleVoice");
         auto *newVisual=page->findChild<QPushButton *>("newVisualRule");
         auto *rules=page->findChild<QComboBox *>("ruleList");
         auto *toggle=page->findChild<QPushButton *>("toggleRule");
         auto *log=page->findChild<QPlainTextEdit *>("ruleLog");
-        QVERIFY(intent && generate && preview && reset && save && cancel && editDraft && editSaved && newVisual && rules && toggle && log && recordRule);
+        QVERIFY(intent && generate && preview && reset && save && cancel && editDraft && editSaved && newVisual && rules && toggle && log && recordRule && checkDraft && checkSaved);
         const auto good=call("edge_rule",R"({"source":"alpha","when_on":true,"target":"beta","on":true})");
         intent->setText("开启后联动另一台");
         calls=QJsonArray{call("clarify_rule",R"({"question":"请明确两个设备 ID"})")};
@@ -321,6 +323,17 @@ private slots:
         QTRY_VERIFY(save->isVisible());
         QCOMPARE(observed.value("tools").toArray().size(),3);
         QVERIFY(preview->text().contains("alpha") && preview->text().contains("beta"));
+        QVERIFY(checkDraft->isVisible());
+        const auto beforePreview=observed;
+        QTimer::singleShot(100,[] {
+            auto *d=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            QVERIFY(d->text().contains("条件未满足"));
+            QVERIFY(d->text().contains("不执行"));
+            d->button(QMessageBox::Ok)->click();
+        });
+        checkDraft->click();
+        QCOMPARE(observed,beforePreview);
         QCOMPARE(rules->count(),0);
         QVERIFY(!a.powered() && !b.powered());
         cancel->click();
@@ -340,6 +353,15 @@ private slots:
         QCOMPARE(rules->count(),1);
         QVERIFY(rules->currentText().contains("停用"));
         QVERIFY(editSaved->isEnabled());
+        QVERIFY(checkSaved->isEnabled());
+        QTimer::singleShot(100,[] {
+            auto *d=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(d);
+            QVERIFY(d->text().contains("当前状态"));
+            d->button(QMessageBox::Ok)->click();
+        });
+        checkSaved->click();
+        QVERIFY(rules->currentText().contains("停用") && !a.powered() && !b.powered());
         // Attempt a self-link: acceptance disabled. Correct it, change action,
         // then cancel to verify the stored rule stays untouched.
         QTimer::singleShot(100,[&] {

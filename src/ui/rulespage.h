@@ -65,16 +65,20 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
     saveDraft->setObjectName("saveRuleDraft");
     auto *editDraft=new QPushButton("可视化检查 / 修改草稿");
     editDraft->setObjectName("editRuleDraft");
+    auto *checkDraft=new QPushButton("检查当前状态");
+    checkDraft->setObjectName("previewRuleDraft");
     auto *cancelDraft=new QPushButton("取消草稿");
     cancelDraft->setObjectName("cancelRuleDraft");
     auto *draftActions=new QHBoxLayout;
     draftActions->addWidget(saveDraft);
     draftActions->addWidget(editDraft);
+    draftActions->addWidget(checkDraft);
     draftActions->addWidget(cancelDraft);
     box->addLayout(draftActions);
     saveDraft->hide();
     cancelDraft->hide();
     editDraft->hide();
+    checkDraft->hide();
     auto *create = new QPushButton("可视化新建规则（默认停用）");
     create->setObjectName("newVisualRule");
     create->setEnabled(!nodes.isEmpty());
@@ -85,11 +89,14 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
     toggle->setObjectName("toggleRule");
     auto *editSaved = new QPushButton("查看 / 修改");
     editSaved->setObjectName("editSavedRule");
+    auto *checkSaved=new QPushButton("检查当前状态");
+    checkSaved->setObjectName("previewSavedRule");
     auto *remove = new QPushButton("删除规则");
     auto *row = new QHBoxLayout;
     row->addWidget(rules,1);
     row->addWidget(toggle);
     row->addWidget(editSaved);
+    row->addWidget(checkSaved);
     row->addWidget(remove);
     box->addLayout(row);
     auto *log = new QPlainTextEdit;
@@ -112,6 +119,7 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
         const auto i=rules->currentIndex();
         const bool exists=i>=0 && i<engine->items().size();
         editSaved->setEnabled(exists);
+        checkSaved->setEnabled(exists);
         editSaved->setText(exists && engine->items().at(i).enabled ? "查看流程" : "编辑停用规则");
     };
     QObject::connect(rules,QOverload<int>::of(&QComboBox::currentIndexChanged),page,updateSelection);
@@ -157,6 +165,7 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
         intent->setEnabled(true);
         saveDraft->hide();
         editDraft->hide();
+        checkDraft->hide();
         cancelDraft->hide();
         preview->setText(message);
         syncAI();
@@ -259,7 +268,23 @@ inline QWidget *rulesPage(const QList<Device *> &nodes, const ModelConfig &confi
         preview->setText("待确认草稿："+r.summary()+"。添加后仍为停用，需另行确认启用。");
         saveDraft->show();
         editDraft->show();
+        checkDraft->show();
         cancelDraft->show();
+    });
+    const auto inspect=[=](const Rule &r,int index) {
+        QMessageBox dialog(QMessageBox::Information,"当前状态检查（只读）",
+            "当前状态快照，不执行、不改变设备，不代表实际触发或回执。\n"
+            "假设主触发发生，按此刻状态判断：\n"+r.summary()+"\n\n"+
+            engine->preview(r,index).join("\n"),QMessageBox::Ok,page);
+        dialog.setTextFormat(Qt::PlainText);
+        dialog.exec();
+    };
+    QObject::connect(checkDraft,&QPushButton::clicked,page,[=] {
+        if (draft->has_value()) inspect(draft->value(),-1);
+    });
+    QObject::connect(checkSaved,&QPushButton::clicked,page,[=] {
+        const auto i=rules->currentIndex();
+        if (i>=0 && i<engine->items().size()) inspect(engine->items().at(i),i);
     });
     QObject::connect(editDraft,&QPushButton::clicked,page,[=]{
         if (!draft->has_value()) return;
