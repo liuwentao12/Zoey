@@ -81,6 +81,32 @@ private slots:
         QVERIFY(!validate("unknown",edge));
     }
 
+    void compoundSchema() {
+        const ruletools::Catalog catalog{{"alpha","beta","gamma"},{"alpha","beta"}};
+        Rule draft;
+        QString error;
+        QJsonObject args{{"source","alpha"},{"when_on",true},{"target","beta"},{"on",true},
+            {"additional_conditions",QJsonArray{QJsonObject{{"source","gamma"},{"when_on",false}}}}};
+        QVERIFY(ruletools::parse("edge_rule",args,catalog,&draft,&error));
+        QCOMPARE(draft.additionalConditions.size(),1);
+        QCOMPARE(draft.additionalConditions.first().source,QByteArray("gamma"));
+        QVERIFY(!draft.additionalConditions.first().whenOn && !draft.enabled);
+        QVERIFY(ruletools::current(draft,catalog));
+        QVERIFY(!ruletools::current(draft,{{"alpha","beta"},{"beta"}}));
+        const auto reject=[&](QJsonValue v){
+            args["additional_conditions"]=v;
+            return !ruletools::parse("edge_rule",args,catalog,&draft,&error);
+        };
+        QVERIFY(reject(QJsonArray{}));
+        QVERIFY(reject(QJsonArray{QJsonObject{{"source","alpha"},{"when_on",false}}}));
+        QVERIFY(reject(QJsonArray{QJsonObject{{"source","unknown"},{"when_on",true}}}));
+        QVERIFY(reject(QJsonArray{QJsonObject{{"source","gamma"},{"when_on","true"}}}));
+        QVERIFY(reject(QJsonArray{QJsonObject{{"source","gamma"},{"when_on",true},{"or",true}}}));
+        args={{"time","08:00"},{"target","beta"},{"on",true},
+            {"additional_conditions",QJsonArray{QJsonObject{{"source","gamma"},{"when_on",false}}}}};
+        QVERIFY(ruletools::parse("daily_rule",args,catalog,&draft,&error));
+        QVERIFY(draft.scheduled() && draft.source.isEmpty());
+    }
     void fanoutSchema() {
         const ruletools::Catalog catalog{{"alpha","beta","gamma"},{"alpha","beta","gamma"}};
         Rule draft;
@@ -383,8 +409,8 @@ private slots:
         QVERIFY(!save->isVisible());
         QCOMPARE(rules->count(),1);
         // A multi-action AI draft uses one tool call and all targets are visible.
-        intent->setText("每天 22:30 打开 beta 和 gamma");
-        calls=QJsonArray{call("daily_rule",R"({"time":"22:30","target":"beta","on":true,"additional_actions":[{"target":"gamma","on":true}]})")};
+        intent->setText("每天 22:30 且 alpha 开启时打开 beta 和 gamma");
+        calls=QJsonArray{call("daily_rule",R"({"time":"22:30","target":"beta","on":true,"additional_actions":[{"target":"gamma","on":true}],"additional_conditions":[{"source":"alpha","when_on":true}]})")};
         generate->click();
         QTRY_VERIFY(save->isVisible());
         QVERIFY(preview->text().contains("打开 beta") && preview->text().contains("打开 gamma"));
@@ -395,11 +421,16 @@ private slots:
             auto *action=flowField<QComboBox>(d,"flowAction2");
             QVERIFY(target && action);
             QCOMPARE(target->currentData().toByteArray(),QByteArray("gamma"));
+            auto *guard=flowField<QComboBox>(d,"flowGuardSource1");
+            auto *guardState=flowField<QComboBox>(d,"flowGuardState1");
+            QVERIFY(guard && guardState);
+            QCOMPARE(guard->currentData().toByteArray(),QByteArray("alpha"));
+            guardState->setCurrentIndex(1);
             action->setCurrentIndex(1);
             d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
         });
         editDraft->click();
-        QVERIFY(preview->text().contains("关闭 gamma"));
+        QVERIFY(preview->text().contains("关闭 gamma") && preview->text().contains("alpha 关闭"));
         cancel->click();
         QCOMPARE(rules->count(),1);
         server.close();
@@ -440,6 +471,28 @@ private slots:
             }
             QCOMPARE(cards,4);
             QCOMPARE(lines,3);
+            auto *addGuard=d->findChild<QPushButton *>("flowAddGuard");
+            auto *removeGuard=d->findChild<QPushButton *>("flowRemoveGuard");
+            QVERIFY(addGuard && removeGuard && addGuard->isEnabled());
+            addGuard->click();
+            auto *guard=flowField<QComboBox>(d,"flowGuardSource1");
+            QVERIFY(guard && !buttons->button(QDialogButtonBox::Ok)->isEnabled());
+            guard->setCurrentIndex(guard->findData(QByteArray("alpha")));
+            QVERIFY(buttons->button(QDialogButtonBox::Ok)->isEnabled());
+            removeGuard->click();
+            QVERIFY(!flowField<QComboBox>(d,"flowGuardSource1"));
+            addGuard->click();
+            guard=flowField<QComboBox>(d,"flowGuardSource1");
+            QVERIFY(guard);
+            guard->setCurrentIndex(guard->findData(QByteArray("alpha")));
+            QVERIFY(buttons->button(QDialogButtonBox::Ok)->isEnabled());
+            cards=lines=0;
+            for (auto *item:view->scene()->items()) {
+                if (dynamic_cast<ui::RuleFlowCard *>(item)) ++cards;
+                if (dynamic_cast<QGraphicsLineItem *>(item)) ++lines;
+            }
+            QCOMPARE(cards,5);
+            QCOMPARE(lines,4);
             const auto dir=qEnvironmentVariable("ZOEY_PREVIEW");
             if (!dir.isEmpty()) QVERIFY(d->grab().save(dir+"/rule-fanout.png"));
             buttons->button(QDialogButtonBox::Ok)->click();
@@ -448,6 +501,7 @@ private slots:
         QCOMPARE(rules->count(),2);
         QVERIFY(rules->currentText().contains("停用") && rules->currentText().contains("22:10"));
         QVERIFY(rules->currentText().contains("打开 beta") && rules->currentText().contains("打开 gamma"));
+        QVERIFY(rules->currentText().contains("alpha 开启"));
     }
 };
 QTEST_MAIN(RuleToolsTest)

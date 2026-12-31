@@ -58,12 +58,12 @@ public:
     RuleFlowDialog(const Rule &initial,const ruletools::Catalog &catalog,
                    Validate validate,QWidget *parent=nullptr,bool readOnly=false)
         : QDialog(parent),validate(std::move(validate)),readOnly(readOnly),initialEnabled(initial.enabled),
-          targetIds(catalog.targets)
+          targetIds(catalog.targets),sourceIds(catalog.sources)
     {
         setWindowTitle("可视化规则编排");
         resize(780,360);
         auto *layout=new QVBoxLayout(this);
-        auto *hint=new QLabel("拖动节点标题调整布局；箭头连接同一触发下的独立动作，不保证执行先后。修改不会立即执行。");
+        auto *hint=new QLabel("拖动节点标题调整布局；附加状态条件全部满足才执行；动作相互独立，不保证先后。修改不会立即执行。");
         hint->setWordWrap(true);
         layout->addWidget(hint);
         view=new QGraphicsView(this);
@@ -128,9 +128,9 @@ public:
         for (auto *item:QList<QGraphicsItem *>{a,b,arrowA,arrowB}) item->setZValue(-1);
         baseLinks=[=] {
             updateLink(trigger,condition,a,arrowA);
-            updateLink(condition,output,b,arrowB);
+            updateLink(lastCondition(),output,b,arrowB);
         };
-        trigger->moved=output->moved=baseLinks;
+        trigger->moved=output->moved=[this]{refreshLinks();};
         condition->moved=[this]{refreshLinks();};
         baseLinks();
         auto *actionsRow=new QHBoxLayout;
@@ -140,6 +140,12 @@ public:
         removeAction->setObjectName("flowRemoveAction");
         actionsRow->addWidget(addAction);
         actionsRow->addWidget(removeAction);
+        addGuard=new QPushButton("添加 AND 条件");
+        addGuard->setObjectName("flowAddGuard");
+        removeGuard=new QPushButton("移除末尾条件");
+        removeGuard->setObjectName("flowRemoveGuard");
+        actionsRow->addWidget(addGuard);
+        actionsRow->addWidget(removeGuard);
         actionsRow->addStretch();
         layout->addLayout(actionsRow);
 
@@ -163,7 +169,25 @@ public:
             if (sync()) accept();
         });
         connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
+        for (const auto &c:initial.additionalConditions) appendGuard(c);
         for (const auto &a:initial.additionalActions) appendAction(a);
+        connect(addGuard,&QPushButton::clicked,this,[this]{
+            if (!this->readOnly && guards.size()<Rule::MaxAdditionalConditions) {
+                appendGuard({});
+                view->ensureVisible(guards.last().card);
+                sync();
+            }
+        });
+        connect(removeGuard,&QPushButton::clicked,this,[this]{
+            if (this->readOnly || guards.isEmpty()) return;
+            const auto last=guards.takeLast();
+            last.card->moved={};
+            delete last.line;
+            delete last.arrow;
+            delete last.card;
+            refreshLinks();
+            sync();
+        });
         connect(addAction,&QPushButton::clicked,this,[this]{
             if (!this->readOnly && extras.size()+1<Rule::MaxActions) {
                 appendAction({});
@@ -198,6 +222,8 @@ public:
         r.turnOn=action->currentIndex()==0;
         for (const auto &a:extras)
             r.additionalActions.append({a.target->currentData().toByteArray(),a.action->currentIndex()==0});
+        for (const auto &c:guards)
+            r.additionalConditions.append({c.source->currentData().toByteArray(),c.state->currentIndex()==0});
         return r;
     }
 
@@ -208,10 +234,24 @@ private:
         QGraphicsLineItem *line;
         QGraphicsPolygonItem *arrow;
     };
+    struct GuardCard {
+        RuleFlowCard *card;
+        QComboBox *source,*state;
+        QGraphicsLineItem *line;
+        QGraphicsPolygonItem *arrow;
+    };
+    RuleFlowCard *lastCondition() const {
+        return guards.isEmpty()?condition:guards.last().card;
+    }
     static void updateLink(RuleFlowCard *from,RuleFlowCard *to,
                                  QGraphicsLineItem *line,QGraphicsPolygonItem *arrow) {
             const auto r=from->sceneBoundingRect(), s=to->sceneBoundingRect();
-            const QPointF start(r.right(),r.center().y()),end(s.left(),s.center().y());
+            const auto delta=s.center()-r.center();
+            const bool vertical=std::abs(delta.y())>std::abs(delta.x());
+            const QPointF start=vertical?QPointF(r.center().x(),delta.y()>0?r.bottom():r.top()):
+                QPointF(delta.x()>0?r.right():r.left(),r.center().y());
+            const QPointF end=vertical?QPointF(s.center().x(),delta.y()>0?s.top():s.bottom()):
+                QPointF(delta.x()>0?s.left():s.right(),s.center().y());
             line->setLine(QLineF(start,end));
             const auto angle=std::atan2(end.y()-start.y(),end.x()-start.x());
             const auto back=end-QPointF(11*std::cos(angle),11*std::sin(angle));
@@ -222,7 +262,49 @@ private:
     }
     void refreshLinks() {
         baseLinks();
-        for (const auto &a:extras) updateLink(condition,a.card,a.line,a.arrow);
+        auto *previous=condition;
+        for (const auto &c:guards) {
+            updateLink(previous,c.card,c.line,c.arrow);
+            previous=c.card;
+        }
+        for (const auto &a:extras) updateLink(previous,a.card,a.line,a.arrow);
+    }
+    void appendGuard(const RuleCondition &initial) {
+        auto *body=new QWidget;
+        auto *form=new QVBoxLayout(body);
+        form->setContentsMargins(4,4,4,4);
+        auto *sourceBox=new QComboBox;
+        sourceBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        sourceBox->setMinimumContentsLength(8);
+        auto *stateBox=new QComboBox;
+        const auto number=guards.size()+1;
+        sourceBox->setObjectName("flowGuardSource"+QString::number(number));
+        stateBox->setObjectName("flowGuardState"+QString::number(number));
+        for (const auto &id:sourceIds) sourceBox->addItem(id,id.toLatin1());
+        if (readOnly && !initial.source.isEmpty() && sourceBox->findData(initial.source)<0)
+            sourceBox->addItem(QString::fromLatin1(initial.source),initial.source);
+        sourceBox->setCurrentIndex(sourceBox->findData(initial.source));
+        stateBox->addItems({"开启","关闭"});
+        stateBox->setCurrentIndex(initial.whenOn?0:1);
+        form->addWidget(sourceBox);
+        form->addWidget(stateBox);
+        form->addStretch();
+        auto *card=new RuleFlowCard(QString("AND 条件 %1").arg(number),body,palette());
+        const auto y=26+180*number;
+        scene->setSceneRect(0,0,750,qMax(scene->sceneRect().height(),qreal(y+174)));
+        scene->addItem(card);
+        card->setPos(268,y);
+        const QPen pen(palette().highlight().color(),2);
+        auto *line=scene->addLine(QLineF(),pen);
+        auto *arrow=scene->addPolygon(QPolygonF(),pen,palette().highlight());
+        line->setZValue(-1);
+        arrow->setZValue(-1);
+        guards.append({card,sourceBox,stateBox,line,arrow});
+        if (guards.size()==1 && height()<540) resize(width(),540);
+        card->moved=[this]{refreshLinks();};
+        connect(sourceBox,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this]{sync();});
+        connect(stateBox,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this]{sync();});
+        refreshLinks();
     }
     void appendAction(const RuleAction &initial) {
         auto *body=new QWidget;
@@ -265,9 +347,13 @@ private:
         const auto r=value();
         addAction->setEnabled(!readOnly && extras.size()+1<Rule::MaxActions && targetIds.size()>extras.size()+1);
         removeAction->setEnabled(!readOnly && !extras.isEmpty());
+        addGuard->setEnabled(!readOnly && guards.size()<Rule::MaxAdditionalConditions &&
+            sourceIds.size()>guards.size()+(r.source.isEmpty()?0:1));
+        removeGuard->setEnabled(!readOnly && !guards.isEmpty());
         if (readOnly) {
             for (auto *box:{kind,source,state,target,action}) box->setEnabled(false);
             for (const auto &a:extras) { a.target->setEnabled(false); a.action->setEnabled(false); }
+            for (const auto &c:guards) { c.source->setEnabled(false); c.state->setEnabled(false); }
             time->setEnabled(false);
             summary->setText(r.summary()+(initialEnabled?" · 当前已启用（只读）":" · 当前停用（只读）"));
             buttons->button(QDialogButtonBox::Ok)->setEnabled(true);
@@ -288,6 +374,15 @@ private:
                 }
                 seen.insert(a.target);
             }
+            QSet<QByteArray> conditions;
+            if (!r.source.isEmpty()) conditions.insert(r.source);
+            for (const auto &c:r.additionalConditions) {
+                if (c.source.isEmpty() || conditions.contains(c.source)) {
+                    error="请选择不同的条件设备，不能重复主触发或其他条件。";
+                    break;
+                }
+                conditions.insert(c.source);
+            }
             if (error.isEmpty()) error=validate(r);
         }
         summary->setText(error.isEmpty()?r.summary()+" · 保存后保持停用":error);
@@ -296,11 +391,12 @@ private:
     }
     const Validate validate;
     const bool readOnly,initialEnabled;
-    const QStringList targetIds;
+    const QStringList targetIds,sourceIds;
     QList<ActionCard> extras;
+    QList<GuardCard> guards;
     RuleFlowCard *condition=nullptr;
     std::function<void()> baseLinks;
-    QPushButton *addAction=nullptr,*removeAction=nullptr;
+    QPushButton *addAction=nullptr,*removeAction=nullptr,*addGuard=nullptr,*removeGuard=nullptr;
     QGraphicsView *view=nullptr;
     QGraphicsScene *scene=nullptr;
     QComboBox *kind=nullptr,*source=nullptr,*state=nullptr,*target=nullptr,*action=nullptr;
