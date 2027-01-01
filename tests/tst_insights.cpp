@@ -1,8 +1,10 @@
 #include "ui/insightpanel.h"
+#include "core/insightevidence.h"
 #include <QtTest>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QJsonDocument>
+#include <QMessageBox>
 #include <QTemporaryDir>
 
 using namespace zoey;
@@ -47,6 +49,31 @@ private slots:
         QVERIFY(!events[0].raised && events[0].metric==AnomalyMetric::Load);
     }
 
+    void evidenceSnapshot() {
+        const QDateTime now(QDate(2027,1,2),QTime(8,0),Qt::UTC);
+        const insight::Record primary{now.addSecs(-20),"异常 · primary",false};
+        QList<insight::Record> related{
+            {now.addSecs(-1),"设备已恢复",false},
+            {now.addSecs(-5),"上轮事件",true},
+            {now.addSecs(-400),"OLD_SENTINEL",false},
+            {now.addSecs(1),"FUTURE_SENTINEL",false}
+        };
+        Telemetry sample;
+        sample.memoryPercent=87;
+        sample.diskPercent=101;
+        const auto text=insight::snapshot(primary,related,sample,now.addSecs(-2),now);
+        QVERIFY(text.contains("primary") && text.contains("设备已恢复"));
+        QVERIFY(text.contains("历史") && text.contains("上轮事件"));
+        QVERIFY(text.contains("87.0%"));
+        QVERIFY(!text.contains("101.0%"));
+        QVERIFY(!text.contains("OLD_SENTINEL") && !text.contains("FUTURE_SENTINEL"));
+        QVERIFY(insight::snapshot(primary,related,sample,now.addSecs(-11),now).contains("采样过期"));
+        QVERIFY(insight::snapshot(primary,related,sample,now.addSecs(1),now).contains("采样过期"));
+        QList<insight::Record> many;
+        for (int i=0;i<7;++i) many.append({now.addSecs(-i-1),QString("event-%1").arg(i),false});
+        const auto bounded=insight::snapshot(primary,many,sample,now,now);
+        QVERIFY(bounded.contains("event-4") && !bounded.contains("event-5") && !bounded.contains("event-6"));
+    }
     void history() {
         QTemporaryDir settings;
         QVERIFY(settings.isValid());
@@ -146,12 +173,28 @@ private slots:
         QCOMPARE(list->count(),1);
         QCOMPARE(requests,0);
         QVERIFY(list->item(0)->text().contains("95"));
+        sample.memoryPercent=87; // fresh reading differs from original alert, not a recovery
+        panel.observe(sample);
         idle=true;
         panel.analyzeIfReady();
         QTRY_VERIFY_WITH_TIMEOUT(list->item(0)->text().contains("检查进程占用"),4000);
         QCOMPARE(requests,1);
         QVERIFY(!observed.contains("tools"));
         QVERIFY(QJsonDocument(observed).toJson().contains("95"));
+        const auto sent=observed.value("messages").toArray().first().toObject().value("content").toString();
+        QVERIFY(sent.contains("87.0%") && sent.contains("95.0%"));
+        auto *details=panel.findChild<QPushButton *>("insightEvidence");
+        QVERIFY(details);
+        list->setCurrentRow(0);
+        QVERIFY(details->isEnabled());
+        QTimer::singleShot(100,[] {
+            auto *dialog=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            QVERIFY(dialog->text().contains("87.0%") && dialog->text().contains("95.0%"));
+            dialog->button(QMessageBox::Ok)->click();
+        });
+        details->click();
+        QCOMPARE(requests,1);
         panel.observe(sample);
         panel.analyzeIfReady();
         QCOMPARE(requests,1);
@@ -177,6 +220,16 @@ private slots:
         auto *history=reopened.findChild<QListWidget *>("insightEvents");
         QCOMPARE(history->count(),3);
         QVERIFY(history->item(2)->text().contains("历史") && history->item(2)->text().contains("检查进程占用"));
+        history->setCurrentRow(2);
+        auto *restoredDetails=reopened.findChild<QPushButton *>("insightEvidence");
+        QVERIFY(restoredDetails && restoredDetails->isEnabled());
+        QTimer::singleShot(100,[] {
+            auto *dialog=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            QVERIFY(dialog->text().contains("87.0%") && dialog->text().contains("95.0%"));
+            dialog->button(QMessageBox::Ok)->click();
+        });
+        restoredDetails->click();
         reopened.analyzeIfReady();
         QCOMPARE(requests,1);
     }
