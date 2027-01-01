@@ -77,9 +77,15 @@ public:
             const auto *item=events->currentItem();
             if (!item) return;
             const auto context=item->data(ContextRole).toString();
-            const auto text=context.isEmpty()?
-                "该记录没有已保存的分析快照，仅显示原始证据：\n"+item->data(EvidenceRole).toString():
+            auto text=context.isEmpty()?
+                "该记录没有已保存的分析快照，原始证据：\n"+item->data(EvidenceRole).toString():
                 "模型请求时的实际观察快照；不是当前状态或因果结论。\n\n"+context;
+            // Without a model, still provide the current retained recurrence
+            // summary; never silently change the snapshot of an old request.
+            if (context.isEmpty()) {
+                const auto repeated=insight::recurrence(evidenceRecord(item),relatedRecords(item));
+                if (!repeated.isEmpty()) text+="\n\n"+repeated;
+            }
             QMessageBox dialog(QMessageBox::Information,"分析依据",text,QMessageBox::Ok,this);
             dialog.setTextFormat(Qt::PlainText);
             dialog.exec();
@@ -164,16 +170,24 @@ private:
         evidenceButton->setEnabled(item!=nullptr);
         manualAnalysis->setEnabled(canManuallyAnalyze(item));
     }
-    void startAnalysis(QListWidgetItem *item,quint64 id) {
+    static insight::Record evidenceRecord(const QListWidgetItem *item) {
+        bool ok=false;
+        const auto duration=item->data(DurationRole).toLongLong(&ok);
+        return {item->data(TimeRole).toDateTime(),item->data(EvidenceRole).toString(),
+            item->data(HistoricalRole).toBool(),item->data(SourceRole).toString(),
+            item->data(EpisodeRole).toString(),item->data(KindRole).toString(),ok?duration:-1};
+    }
+    QList<insight::Record> relatedRecords(const QListWidgetItem *item) const {
         QList<insight::Record> related;
         for (int i=0;i<events->count();++i) {
             const auto *other=events->item(i);
-            if (other==item) continue;
-            related.append({other->data(TimeRole).toDateTime(),other->data(EvidenceRole).toString(),
-                other->data(HistoricalRole).toBool()});
+            if (other!=item) related.append(evidenceRecord(other));
         }
-        const auto context=insight::snapshot({item->data(TimeRole).toDateTime(),item->data(EvidenceRole).toString(),false},
-            related,latestSample,latestSampleTime,QDateTime::currentDateTimeUtc());
+        return related;
+    }
+    void startAnalysis(QListWidgetItem *item,quint64 id) {
+        const auto context=insight::snapshot(evidenceRecord(item),relatedRecords(item),
+            latestSample,latestSampleTime,QDateTime::currentDateTimeUtc());
         item->setData(ContextRole,context);
         item->setData(AdviceRole,QString{});
         item->setData(AnalysisFailedRole,false);
