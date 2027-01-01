@@ -5,6 +5,7 @@
 #include <QTcpSocket>
 #include <QJsonDocument>
 #include <QMessageBox>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 using namespace zoey;
@@ -74,6 +75,63 @@ private slots:
         const auto bounded=insight::snapshot(primary,many,sample,now,now);
         QVERIFY(bounded.contains("event-4") && !bounded.contains("event-5") && !bounded.contains("event-6"));
     }
+    void episodes() {
+        QTemporaryDir settings;
+        QVERIFY(settings.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings.path());
+        QCoreApplication::setOrganizationName("InsightEpisodeTest");
+        ModelConfig config;
+        int active=0;
+        {
+            ui::InsightPanel panel(config,[]{return false;},[&](int n){active=n;});
+            auto *list=panel.findChild<QListWidget *>("insightEvents");
+            panel.observeDevice("node",true);
+            panel.observeDevice("node",false);
+            QCOMPARE(active,1);
+            QVERIFY(list->item(0)->text().contains("当前活动"));
+            QTest::qWait(1100);
+            panel.observeDevice("node",true);
+            QCOMPARE(active,0);
+            QCOMPARE(list->count(),2);
+            QVERIFY(list->item(0)->text().contains(QRegularExpression("观察持续 [1-9][0-9]*\\.[0-9] 秒")));
+            QVERIFY(list->item(1)->text().contains("已恢复"));
+            QVERIFY(list->item(1)->text().contains(QRegularExpression("观察持续 [1-9][0-9]*\\.[0-9] 秒")));
+            panel.observeDevice("node",false);
+            QCOMPARE(active,1);
+            QCOMPARE(list->count(),3);
+            QVERIFY(list->item(0)->text().contains("当前活动"));
+            QVERIFY(list->item(2)->text().contains("已恢复"));
+            QSettings saved;
+            QString key;
+            for (const auto &k:saved.allKeys()) if (k.startsWith("insights/history/v1/")) key=k;
+            QVERIFY(!key.isEmpty());
+            const auto rows=saved.value(key).toList();
+            QCOMPARE(rows.size(),3);
+            const auto latest=rows.at(0).toMap(), recovery=rows.at(1).toMap(), original=rows.at(2).toMap();
+            QVERIFY(!original.value("episode").toString().isEmpty());
+            QCOMPARE(recovery.value("episode"),original.value("episode"));
+            QVERIFY(latest.value("episode")!=original.value("episode"));
+            QCOMPARE(recovery.value("durationMs"),original.value("durationMs"));
+            QVERIFY(original.value("durationMs").toLongLong()>=1000);
+        }
+        ui::InsightPanel panel(config,[]{return false;},[&](int n){active=n;});
+        auto *list=panel.findChild<QListWidget *>("insightEvents");
+        QCOMPARE(active,0);
+        QCOMPARE(list->count(),3);
+        QVERIFY(list->item(0)->text().contains("历史") && list->item(0)->text().contains("未记录恢复"));
+        QVERIFY(!list->item(0)->text().contains("当前活动"));
+        QVERIFY(list->item(2)->text().contains("已恢复") && list->item(2)->text().contains(QRegularExpression("观察持续 [1-9][0-9]*\\.[0-9] 秒")));
+        panel.observeDevice("node",false);
+        QCOMPARE(active,0);
+        QCOMPARE(list->count(),3);
+        panel.observeDevice("node",true);
+        panel.observeDevice("node",false);
+        QCOMPARE(active,1);
+        QCOMPARE(list->count(),4);
+        QVERIFY(list->item(0)->text().contains("当前活动"));
+    }
+
     void history() {
         QTemporaryDir settings;
         QVERIFY(settings.isValid());

@@ -5,6 +5,8 @@
 #include "core/insightevidence.h"
 #include <QCheckBox>
 #include <QDateTime>
+#include <QElapsedTimer>
+#include <QUuid>
 #include <QHash>
 #include <QLabel>
 #include <QListWidget>
@@ -32,6 +34,7 @@ public:
                   (qEnvironmentVariable("ZOEY_MQTT_HOST","127.0.0.1")+":"+
                    qEnvironmentVariable("ZOEY_MQTT_PORT","1883")).toUtf8().toHex())))
     {
+        sessionClock.start();
         auto *layout=new QVBoxLayout(this);
         layout->setContentsMargins(0,0,0,0);
         auto *row=new QHBoxLayout;
@@ -157,11 +160,22 @@ public:
 
 private:
     struct Pending { quint64 id; QString key,evidence; };
-    enum RecordRole { TimeRole=Qt::UserRole+1, EvidenceRole, AdviceRole, HistoricalRole, ContextRole };
+    enum RecordRole { TimeRole=Qt::UserRole+1, EvidenceRole, AdviceRole, HistoricalRole, ContextRole,
+        KindRole, SourceRole, EpisodeRole, RecoveryTimeRole, DurationRole };
     static void renderRecord(QListWidgetItem *item) {
         const auto stamp=item->data(TimeRole).toDateTime().toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
         const QString prefix=item->data(HistoricalRole).toBool()?"历史 · ":"";
         QString line=prefix+stamp+"  "+item->data(EvidenceRole).toString();
+        const auto kind=item->data(KindRole).toString();
+        const auto recovered=item->data(RecoveryTimeRole).toDateTime();
+        if (kind=="raise") {
+            if (recovered.isValid()) line+=" · 已恢复 "+recovered.toLocalTime().toString("HH:mm:ss");
+            else line+=item->data(HistoricalRole).toBool()?" · 未记录恢复":" · 当前活动";
+        }
+        bool validDuration=false;
+        const auto duration=item->data(DurationRole).toLongLong(&validDuration);
+        if (validDuration && duration>=0)
+            line+=QString(" · 观察持续 %1 秒").arg(duration/1000.0,0,'f',1);
         const auto advice=item->data(AdviceRole).toString();
         if (!advice.isEmpty()) line+="\n"+advice+
             (item->data(ContextRole).toString().isEmpty()?"（针对触发时的观察）":"（根据请求时快照）");
@@ -189,6 +203,22 @@ private:
             auto *item=record(stamp,evidence,advice,true);
             const auto context=m.value("context").toString();
             if (context.size()<=4096) item->setData(ContextRole,context);
+            // Legacy rows have no episode metadata. Never infer recovery
+            // associations from old free-form history or restore them as active.
+            const auto kind=m.value("kind").toString();
+            const auto episode=m.value("episode").toString();
+            const auto source=m.value("source").toString();
+            if ((kind=="raise" || kind=="recover") && !episode.isEmpty() && episode.size()<=64 &&
+                !source.isEmpty() && source.size()<=128) {
+                item->setData(KindRole,kind);
+                item->setData(EpisodeRole,episode);
+                item->setData(SourceRole,source);
+                const auto recovered=m.value("recovered").toDateTime();
+                if (recovered.isValid()) item->setData(RecoveryTimeRole,recovered);
+                bool ok=false;
+                const auto duration=m.value("durationMs").toLongLong(&ok);
+                if (ok && duration>=0) item->setData(DurationRole,duration);
+            }
             renderRecord(item);
             events->addItem(item);
         }
@@ -199,15 +229,24 @@ private:
             const auto *item=events->item(i);
             rows.append(QVariantMap{{"time",item->data(TimeRole)},
                 {"evidence",item->data(EvidenceRole)},{"advice",item->data(AdviceRole)},
-                {"context",item->data(ContextRole)}});
+                {"context",item->data(ContextRole)},{"kind",item->data(KindRole)},
+                {"source",item->data(SourceRole)},{"episode",item->data(EpisodeRole)},
+                {"recovered",item->data(RecoveryTimeRole)},{"durationMs",item->data(DurationRole)}});
         }
         QSettings settings;
         settings.setValue(historyKey,rows);
         settings.sync();
         historyError=settings.status()!=QSettings::NoError;
     }
-    quint64 append(const QString &message) {
-        auto *item=record(QDateTime::currentDateTimeUtc(),message,{},false);
+    quint64 append(const QString &message,const QString &kind,const QString &key,const QString &episode,
+                   const QDateTime &stamp,const QDateTime &recovered={},qint64 duration=-1) {
+        auto *item=record(stamp,message,{},false);
+        item->setData(KindRole,kind);
+        item->setData(SourceRole,key);
+        item->setData(EpisodeRole,episode);
+        if (recovered.isValid()) item->setData(RecoveryTimeRole,recovered);
+        if (duration>=0) item->setData(DurationRole,duration);
+        renderRecord(item);
         const auto id=item->data(Qt::UserRole).toULongLong();
         events->insertItem(0,item);
         while (events->count()>30) {
@@ -225,15 +264,29 @@ private:
         return nullptr;
     }
     void raise(const QString &key,const QString &evidence) {
-        const auto id=append("异常 · "+evidence);
+        const auto stamp=QDateTime::currentDateTimeUtc();
+        const auto episode=QUuid::createUuid().toString(QUuid::WithoutBraces);
+        const auto id=append("异常 · "+evidence,"raise",key,episode,stamp);
         active[key]=id;
+        starts[key]=sessionClock.elapsed();
         if (pending.size()>=30) pending.dequeue();
         pending.enqueue({id,key,evidence});
         refreshStatus();
     }
     void recover(const QString &key,const QString &evidence) {
-        active.remove(key);
-        append("恢复 · "+evidence);
+        const auto id=active.take(key);
+        const auto stamp=QDateTime::currentDateTimeUtc();
+        const auto start=starts.contains(key)?starts.take(key):-1;
+        const auto duration=start>=0?qMax<qint64>(0,sessionClock.elapsed()-start):-1;
+        QString episode;
+        if (auto *raised=find(id)) {
+            episode=raised->data(EpisodeRole).toString();
+            raised->setData(RecoveryTimeRole,stamp);
+            if (duration>=0) raised->setData(DurationRole,duration);
+            renderRecord(raised);
+        }
+        // No invented match if a corrupted/evicted record is missing.
+        append("恢复 · "+evidence,"recover",key,episode,stamp,stamp,duration);
         refreshStatus();
     }
     void refreshStatus() {
@@ -275,6 +328,8 @@ private:
     QListWidget *events=nullptr;
     AiClient *client=nullptr;
     QHash<QString,quint64> active;
+    QElapsedTimer sessionClock;
+    QHash<QString,qint64> starts;
     QHash<QString,bool> seenOnline;
     QQueue<Pending> pending;
     quint64 sequence=0,inflight=0;
