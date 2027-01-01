@@ -184,6 +184,85 @@ private slots:
         if (wasSimulation) qputenv("ZOEY_SIMULATED",previous); else qunsetenv("ZOEY_SIMULATED");
     }
 
+    void manualAnalysis() {
+        QTemporaryDir settings;
+        QVERIFY(settings.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,settings.path());
+        QCoreApplication::setOrganizationName("InsightManualTest");
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        int requests=0;
+        QJsonObject observed;
+        connect(&server,&QTcpServer::newConnection,this,[&] {
+            auto *socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[&,socket] {
+                const auto data=socket->property("buffer").toByteArray()+socket->readAll();
+                socket->setProperty("buffer",data);
+                const int pos=data.indexOf("\r\n\r\n");
+                if (pos<0) return;
+                const auto doc=QJsonDocument::fromJson(data.mid(pos+4));
+                if (!doc.isObject()) return;
+                observed=doc.object();
+                ++requests;
+                const auto msg=QJsonObject{{"content","检查连接状态"}};
+                const auto choice=QJsonObject{{"message",msg}};
+                const auto body=requests==1?QByteArray("{\"error\":\"fixture failure\"}"):
+                    QJsonDocument(QJsonObject{{"choices",QJsonArray{choice}}}).toJson();
+                socket->write(QByteArray(requests==1?"HTTP/1.1 500 Internal Server Error\r\n":"HTTP/1.1 200 OK\r\n")+
+                    "Content-Type: application/json\r\nConnection: close\r\nContent-Length: "+
+                    QByteArray::number(body.size())+"\r\n\r\n"+body);
+                socket->disconnectFromHost();
+            });
+        });
+        ModelConfig config;
+        config.port=server.serverPort();
+        config.runtime->managed=true;
+        config.runtime->ready=true;
+        int active=0;
+        bool idle=false;
+        ui::InsightPanel panel(config,[&]{return idle;},[&](int n){active=n;});
+        auto *list=panel.findChild<QListWidget *>("insightEvents");
+        auto *automatic=panel.findChild<QCheckBox *>("insightAutoAnalysis");
+        auto *manual=panel.findChild<QPushButton *>("insightManualAnalysis");
+        QVERIFY(list && automatic && manual);
+        automatic->setChecked(false);
+        panel.observeDevice("manual-node",true);
+        panel.observeDevice("manual-node",false);
+        QCOMPARE(active,1);
+        list->setCurrentRow(0);
+        QVERIFY(!manual->isEnabled()); // busy
+        idle=true;
+        config.runtime->ready=false;
+        panel.analyzeIfReady();
+        QVERIFY(!manual->isEnabled()); // no model
+        config.runtime->ready=true;
+        panel.analyzeIfReady();
+        QVERIFY(manual->isEnabled());
+        QCOMPARE(requests,0);
+        manual->click();
+        QVERIFY(!manual->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(list->item(0)->text().contains("分析失败"),4000);
+        QCOMPARE(requests,1);
+        QVERIFY(manual->isEnabled());
+        manual->click();
+        QTRY_VERIFY_WITH_TIMEOUT(list->item(0)->text().contains("检查连接状态"),4000);
+        QCOMPARE(requests,2);
+        QVERIFY(!observed.contains("tools"));
+        QVERIFY(!manual->isEnabled());
+        automatic->setChecked(true);
+        panel.analyzeIfReady();
+        QCOMPARE(requests,2); // manual request removed same event from automatic queue
+        panel.observeDevice("manual-node",true);
+        list->setCurrentRow(1);
+        QVERIFY(!manual->isEnabled()); // resolved
+        ui::InsightPanel reopened(config,[]{return true;},[](int){});
+        auto *history=reopened.findChild<QListWidget *>("insightEvents");
+        history->setCurrentRow(1);
+        QVERIFY(!reopened.findChild<QPushButton *>("insightManualAnalysis")->isEnabled());
+        QCOMPARE(requests,2);
+    }
+
     void proactive() {
         QTemporaryDir settings;
         QVERIFY(settings.isValid());
