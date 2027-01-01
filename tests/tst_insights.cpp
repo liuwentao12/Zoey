@@ -50,6 +50,26 @@ private slots:
         QVERIFY(!events[0].raised && events[0].metric==AnomalyMetric::Load);
     }
 
+    void recurrence() {
+        const QDateTime now(QDate(2027,1,2),QTime(8,0),Qt::UTC);
+        const insight::Record primary{now,"异常 · a",false,"device:a","current","raise",-1};
+        QList<insight::Record> rows{
+            {now.addSecs(-3600),"异常 · a",true,"device:a","past","raise",2000},
+            {now.addSecs(-3598),"恢复 · a",true,"device:a","past","recover",2000},
+            {now.addSecs(-3600),"DUPLICATE",true,"device:a","past","raise",2000},
+            {now.addSecs(-120),"OTHER",false,"device:b","other","raise",-1},
+            {now.addSecs(-90000),"OLD",true,"device:a","old","raise",-1},
+            {now.addSecs(1),"FUTURE",false,"device:a","future","raise",-1},
+            {now.addSecs(-20),"LEGACY",true}
+        };
+        const auto text=insight::recurrence(primary,rows);
+        QVERIFY(text.contains("2 次") && text.contains("含本次") && text.contains("保留记录"));
+        QVERIFY(text.contains("2.0 秒") && text.contains("历史"));
+        QVERIFY(!text.contains("OTHER") && !text.contains("OLD") && !text.contains("FUTURE"));
+        QVERIFY(insight::recurrence({now,"LEGACY",true},rows).isEmpty());
+        QVERIFY(insight::snapshot(primary,rows,Telemetry{},QDateTime{},now).contains("2 次"));
+    }
+
     void evidenceSnapshot() {
         const QDateTime now(QDate(2027,1,2),QTime(8,0),Qt::UTC);
         const insight::Record primary{now.addSecs(-20),"异常 · primary",false};
@@ -102,6 +122,16 @@ private slots:
             QCOMPARE(list->count(),3);
             QVERIFY(list->item(0)->text().contains("当前活动"));
             QVERIFY(list->item(2)->text().contains("已恢复"));
+            list->setCurrentRow(0);
+            auto *details=panel.findChild<QPushButton *>("insightEvidence");
+            QVERIFY(details && details->isEnabled());
+            QTimer::singleShot(100,[] {
+                auto *dialog=qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(dialog);
+                QVERIFY(dialog->text().contains("2 次") && dialog->text().contains("保留记录"));
+                dialog->button(QMessageBox::Ok)->click();
+            });
+            details->click();
             QSettings saved;
             QString key;
             for (const auto &k:saved.allKeys()) if (k.startsWith("insights/history/v1/")) key=k;
