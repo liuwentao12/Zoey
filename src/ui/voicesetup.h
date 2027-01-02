@@ -55,17 +55,19 @@ public:
         status->setTextFormat(Qt::PlainText);
         status->setWordWrap(true);
         layout->addWidget(status);
-        auto *testHint=new QLabel("本地自检：使用当前填写的配置，试录后核对识别文字；单独试听固定语句。不需要大模型，不发送聊天或保存配置。");
+        auto *testHint=new QLabel("本地自检：可先单独测试麦克风，再试录核对识别文字；独立试听固定语句。不需要大模型，不发送聊天或保存配置。");
         testHint->setWordWrap(true);
         layout->addWidget(testHint);
         auto *testRow=new QHBoxLayout;
+        auto *testMic=new QPushButton("测试麦克风");
+        testMic->setObjectName("voiceTestMic");
         auto *testRecord=new QPushButton("开始试录");
         testRecord->setObjectName("voiceTestRecord");
         auto *testSpeak=new QPushButton("试听朗读");
         testSpeak->setObjectName("voiceTestSpeak");
         auto *testCancel=new QPushButton("停止自检");
         testCancel->setObjectName("voiceTestCancel");
-        for (auto *button:{testRecord,testSpeak,testCancel}) testRow->addWidget(button);
+        for (auto *button:{testMic,testRecord,testSpeak,testCancel}) testRow->addWidget(button);
         layout->addLayout(testRow);
         auto *testStatus=new QLabel("尚未开始自检。");
         testStatus->setObjectName("voiceTestStatus");
@@ -95,8 +97,12 @@ public:
             for (auto *edit:{recorder,device,recognizer,model,language,synth,voice})
                 edit->setEnabled(idle);
             for (auto *picker:pickers) picker->setEnabled(idle);
-            testRecord->setText(testService->mode()==VoiceService::Mode::Recording ? "停止试录" : "开始试录");
-            testRecord->setEnabled(idle || testService->mode()==VoiceService::Mode::Recording);
+            const bool mic=testService->microphoneTestActive();
+            const bool fullRecording=testService->mode()==VoiceService::Mode::Recording && !mic;
+            testMic->setText(mic ? "停止测试" : "测试麦克风");
+            testMic->setEnabled(idle || mic);
+            testRecord->setText(fullRecording ? "停止试录" : "开始试录");
+            testRecord->setEnabled(idle || fullRecording);
             testSpeak->setEnabled(idle);
             testCancel->setEnabled(!idle);
             buttons->button(QDialogButtonBox::Save)->setEnabled(idle && !c.recorder.isEmpty() &&
@@ -117,6 +123,12 @@ public:
         });
         connect(testService,&VoiceService::transcriptReady,this,[=](const QString &text){
             testTranscript->setText("识别文字："+text);
+        });
+        connect(testMic,&QPushButton::clicked,this,[=]{
+            if (testService->microphoneTestActive()) { testService->stopRecording(); return; }
+            if (!testService->configure(value())) return;
+            testTranscript->clear();
+            testService->testMicrophone();
         });
         connect(testRecord,&QPushButton::clicked,this,[=]{
             if (testService->mode()==VoiceService::Mode::Recording) {

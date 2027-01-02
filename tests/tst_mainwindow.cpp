@@ -55,6 +55,8 @@ private slots:
         QVERIFY(!c.recorder.isEmpty() && !c.recognizer.isEmpty() && !c.synthesizer.isEmpty());
         zoey::ui::VoiceSetupDialog dialog(c);
         dialog.show();
+        auto *mic=dialog.findChild<QPushButton *>("voiceTestMic");
+        QVERIFY(mic);
         auto *record=dialog.findChild<QPushButton *>("voiceTestRecord");
         auto *play=dialog.findChild<QPushButton *>("voiceTestSpeak");
         auto *cancel=dialog.findChild<QPushButton *>("voiceTestCancel");
@@ -80,6 +82,11 @@ private slots:
         QVERIFY(diagnostics->text().isEmpty());
         record->click();
         QVERIFY(status->text().contains("模型"));
+        mic->click();
+        QVERIFY(!record->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("麦克风测试完成"),5000);
+        QVERIFY(diagnostics->text().contains("峰值：0%"));
+        QVERIFY(result->text().isEmpty());
         play->click(); // independent of Whisper or LLM
         QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("朗读完成"),5000);
         QFile spoken(tools.filePath("spoken"));
