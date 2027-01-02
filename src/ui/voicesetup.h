@@ -36,9 +36,15 @@ public:
         use->setObjectName("voiceDeviceUse");
         use->setEnabled(false);
         layout->addWidget(buttons);
-        connect(list,&QListWidget::currentItemChanged,this,[=](QListWidgetItem *item,QListWidgetItem *) {
-            use->setEnabled(item!=nullptr && process.state()==QProcess::NotRunning && !failed);
+        // Qt may assign a current item when the view gains focus. That is not user selection.
+        connect(list,&QListWidget::currentItemChanged,this,[=](QListWidgetItem *,QListWidgetItem *) {
+            use->setEnabled(false);
         });
+        const auto choose=[=](QListWidgetItem *item) {
+            use->setEnabled(item && item==list->currentItem() && process.state()==QProcess::NotRunning && !failed);
+        };
+        connect(list,&QListWidget::itemClicked,this,choose);
+        connect(list,&QListWidget::itemActivated,this,choose);
         connect(buttons,&QDialogButtonBox::accepted,this,[=]{
             if (use->isEnabled() && list->currentItem()) accept();
         });
@@ -70,7 +76,7 @@ public:
             }
             output.clear();
             list->setCurrentRow(-1); // do not silently choose a device
-            status->setText(list->count() ? "请选择设备；枚举不代表可录音，请用麦克风测试确认。" :
+            status->setText(list->count() ? "点击或回车选择设备，再点击使用。枚举不代表可录音，请用麦克风测试确认。" :
                 "未找到可列举的 PCM 名称，可手动填写。");
         });
         const auto exe=QStandardPaths::findExecutable(recorder);

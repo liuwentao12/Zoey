@@ -50,6 +50,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(list->count(),2,5000);
         QVERIFY(!use->isEnabled());
         list->setCurrentRow(1);
+        QVERIFY(!use->isEnabled()); // focus/current row alone is not selection
+        QTest::mouseClick(list->viewport(),Qt::LeftButton,Qt::NoModifier,list->visualItemRect(list->item(1)).center());
         QVERIFY(use->isEnabled());
         use->click();
         QCOMPARE(dialog.result(),int(QDialog::Accepted));
