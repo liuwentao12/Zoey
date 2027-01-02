@@ -78,6 +78,12 @@ public:
         testTranscript->setWordWrap(true);
         testTranscript->setTextInteractionFlags(Qt::TextSelectableByMouse);
         layout->addWidget(testTranscript);
+        auto *testDiagnostics=new QLabel;
+        testDiagnostics->setObjectName("voiceTestDiagnostics");
+        testDiagnostics->setTextFormat(Qt::PlainText);
+        testDiagnostics->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        testDiagnostics->setWordWrap(true);
+        layout->addWidget(testDiagnostics);
         auto *testService=new VoiceService(c,this);
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel);
         buttons->button(QDialogButtonBox::Save)->setText("保存并应用");
@@ -100,11 +106,13 @@ public:
         for (auto *edit:{recorder,device,recognizer,model,language,synth,voice})
             connect(edit,&QLineEdit::textChanged,this,[=]{
                 testTranscript->clear();
+                testDiagnostics->clear();
                 testStatus->setText("配置已修改，尚未重新自检。");
                 sync();
             });
         connect(testService,&VoiceService::changed,this,[=]{
             testStatus->setText(testService->status());
+            testDiagnostics->setText(testService->diagnostics());
             sync();
         });
         connect(testService,&VoiceService::transcriptReady,this,[=](const QString &text){

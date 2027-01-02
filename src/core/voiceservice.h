@@ -4,6 +4,8 @@
 #include <QProcess>
 #include <QPointer>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <memory>
 
@@ -33,6 +35,7 @@ public:
 
     Mode mode() const { return m_mode; }
     QString status() const { return m_status; }
+    QString diagnostics() const { return m_diagnostics.join("\n"); }
     const VoiceConfig &config() const { return m_config; }
     bool configure(const VoiceConfig &config);
     void record();
@@ -51,6 +54,8 @@ signals:
 private:
     void launch(Mode mode,const QString &program,const QStringList &args,int timeout);
     void drain();
+    QString stageName() const;
+    void noteStage(const QString &outcome);
     void processFinished(int code,QProcess::ExitStatus status);
     void recognize();
     void finish(QString status);
@@ -60,6 +65,8 @@ private:
     VoiceConfig m_config;
     QProcess m_process;
     QTimer m_timeout;
+    QElapsedTimer m_stageClock;
+    QStringList m_diagnostics;
     Mode m_mode=Mode::Idle;
     QString m_status="本地语音 · 录音后核对文字再发送";
     QString m_interruption;
