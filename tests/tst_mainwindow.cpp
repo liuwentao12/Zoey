@@ -1,5 +1,6 @@
 #include "core/archive.h"
 #include "ui/markdown.h"
+#include "ui/voicesetup.h"
 #include <QTemporaryDir>
 #include <QSettings>
 #include <QCheckBox>
@@ -31,6 +32,65 @@ class MainWindowTest : public QObject
     QTemporaryDir settingsDir;
 
 private slots:
+    void localVoiceSetupTest()
+    {
+        QTemporaryDir tools;
+        QVERIFY(tools.isValid());
+        const auto script=[&](const QString &name,const QByteArray &body) {
+            QFile file(tools.filePath(name));
+            if (!file.open(QIODevice::WriteOnly) || file.write("#!/bin/sh\n"+body)<0) return QString();
+            file.close();
+            if (!file.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner)) return QString();
+            return file.fileName();
+        };
+        zoey::VoiceConfig c;
+        c.model=tools.filePath("model.bin");
+        QFile model(c.model);
+        QVERIFY(model.open(QIODevice::WriteOnly)); model.write("fixture"); model.close();
+        c.recordDevice="fixture:0";
+        c.recorder=script("capture","touch '"+tools.filePath("recorded").toUtf8()+"'\n"
+            "[ \"$2\" = fixture:0 ] || exit 2\ndd if=/dev/zero bs=16000 count=2 2>/dev/null\n");
+        c.recognizer=script("recognize","while [ $# -gt 0 ]; do if [ \"$1\" = -of ]; then printf '测试文字\\n' > \"$2.txt\"; exit; fi; shift; done; exit 1\n");
+        c.synthesizer=script("play","cat > '"+tools.filePath("spoken").toUtf8()+"'\n");
+        QVERIFY(!c.recorder.isEmpty() && !c.recognizer.isEmpty() && !c.synthesizer.isEmpty());
+        zoey::ui::VoiceSetupDialog dialog(c);
+        dialog.show();
+        auto *record=dialog.findChild<QPushButton *>("voiceTestRecord");
+        auto *play=dialog.findChild<QPushButton *>("voiceTestSpeak");
+        auto *cancel=dialog.findChild<QPushButton *>("voiceTestCancel");
+        auto *result=dialog.findChild<QLabel *>("voiceTestTranscript");
+        auto *status=dialog.findChild<QLabel *>("voiceTestStatus");
+        auto *modelEdit=dialog.findChild<QLineEdit *>("voiceModel");
+        auto *recorderEdit=dialog.findChild<QLineEdit *>("voiceRecorder");
+        auto *save=dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+        QVERIFY(record && play && cancel && result && status && modelEdit && recorderEdit && save);
+        QVERIFY(!QFile::exists(tools.filePath("recorded")));
+        QVERIFY(!QFile::exists(tools.filePath("spoken")));
+        record->click();
+        QVERIFY(!save->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(result->text().contains("测试文字"),5000);
+        QVERIFY(save->isEnabled());
+        QVERIFY(status->text().contains("识别完成"));
+        modelEdit->setText("/no/such/model");
+        QVERIFY(!result->text().contains("测试文字"));
+        record->click();
+        QVERIFY(status->text().contains("模型"));
+        play->click(); // independent of Whisper or LLM
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("朗读完成"),5000);
+        QFile spoken(tools.filePath("spoken"));
+        QVERIFY(spoken.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(spoken.readAll()).trimmed(),QString("你好，我是 Zoey。这是本地语音测试。"));
+        modelEdit->setText(c.model);
+        recorderEdit->setText(script("slow","exec sleep 10\n"));
+        record->click();
+        QVERIFY(cancel->isEnabled());
+        QVERIFY(!modelEdit->isEnabled());
+        cancel->click();
+        QTRY_VERIFY_WITH_TIMEOUT(status->text().contains("取消"),5000);
+        QVERIFY(modelEdit->isEnabled());
+        QVERIFY(!result->text().contains("测试文字"));
+    }
+
     void localVoiceChat()
     {
         QTemporaryDir tools;
