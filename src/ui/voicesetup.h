@@ -7,10 +7,109 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QSet>
+#include <QStandardPaths>
 #include <QPushButton>
 #include <QVBoxLayout>
 
 namespace zoey::ui {
+
+// Enumerate ALSA PCM names only when requested; listing is not recording.
+class VoiceDeviceDialog : public QDialog {
+public:
+    explicit VoiceDeviceDialog(const QString &recorder,QWidget *parent=nullptr) : QDialog(parent)
+    {
+        setWindowTitle("选择 ALSA 输入设备");
+        resize(470,350);
+        auto *layout=new QVBoxLayout(this);
+        status=new QLabel("正在枚举本地 PCM 设备…");
+        status->setObjectName("voiceDeviceListStatus");
+        status->setTextFormat(Qt::PlainText);
+        status->setWordWrap(true);
+        layout->addWidget(status);
+        list=new QListWidget;
+        list->setObjectName("voiceDeviceList");
+        layout->addWidget(list);
+        auto *buttons=new QDialogButtonBox(QDialogButtonBox::Cancel);
+        auto *use=buttons->addButton("使用所选设备",QDialogButtonBox::AcceptRole);
+        use->setObjectName("voiceDeviceUse");
+        use->setEnabled(false);
+        layout->addWidget(buttons);
+        connect(list,&QListWidget::currentItemChanged,this,[=](QListWidgetItem *item,QListWidgetItem *) {
+            use->setEnabled(item!=nullptr && process.state()==QProcess::NotRunning && !failed);
+        });
+        connect(buttons,&QDialogButtonBox::accepted,this,[=]{
+            if (use->isEnabled() && list->currentItem()) accept();
+        });
+        connect(buttons,&QDialogButtonBox::rejected,this,&QDialog::reject);
+        timeout.setSingleShot(true);
+        connect(&timeout,&QTimer::timeout,this,[this]{ fail("设备枚举超时，可手动填写设备名。"); });
+        connect(&process,&QProcess::started,this,[this]{ if (failed) process.kill(); });
+        connect(&process,&QProcess::readyReadStandardOutput,this,[this]{ drain(); });
+        connect(&process,&QProcess::readyReadStandardError,this,[this]{ process.readAllStandardError(); });
+        connect(&process,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
+            if (error==QProcess::FailedToStart) fail("无法启动录音程序，请检查路径。");
+        });
+        connect(&process,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),this,[this](int code,QProcess::ExitStatus exitStatus){
+            timeout.stop();
+            drain();
+            if (failed) return;
+            if (code!=0 || exitStatus!=QProcess::NormalExit) {
+                fail("设备枚举失败，可手动填写设备名。");
+                return;
+            }
+            QSet<QString> seen;
+            for (const auto &line:QString::fromUtf8(output).split('\n')) {
+                if (line.isEmpty() || line.front().isSpace()) continue; // ALSA indents descriptions
+                const auto name=line.trimmed();
+                if (name.isEmpty() || name.size()>256 || seen.contains(name)) continue;
+                seen.insert(name);
+                list->addItem(name);
+                if (list->count()==128) break;
+            }
+            output.clear();
+            list->setCurrentRow(-1); // do not silently choose a device
+            status->setText(list->count() ? "请选择设备；枚举不代表可录音，请用麦克风测试确认。" :
+                "未找到可列举的 PCM 名称，可手动填写。");
+        });
+        const auto exe=QStandardPaths::findExecutable(recorder);
+        if (exe.isEmpty()) { fail("无法找到录音程序，请检查路径。"); return; }
+        timeout.start(5000);
+        process.start(exe,{"-L"});
+    }
+    ~VoiceDeviceDialog() override {
+        timeout.stop();
+        process.disconnect(this);
+        if (process.state()!=QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished(1000);
+        }
+    }
+    QString selectedDevice() const { return list->currentItem() ? list->currentItem()->text() : QString(); }
+
+private:
+    void fail(const QString &message) {
+        if (failed) return;
+        failed=true;
+        timeout.stop();
+        output.clear();
+        status->setText(message);
+        if (process.state()!=QProcess::NotRunning) process.kill();
+    }
+    void drain() {
+        const auto chunk=process.readAllStandardOutput();
+        if (failed) return;
+        if (chunk.size()>65536-output.size()) { fail("设备枚举输出过长，可手动填写。"); return; }
+        output.append(chunk);
+    }
+    QProcess process;
+    QTimer timeout;
+    QByteArray output;
+    bool failed=false;
+    QLabel *status=nullptr;
+    QListWidget *list=nullptr;
+};
 
 class VoiceSetupDialog : public QDialog {
 public:
@@ -43,6 +142,15 @@ public:
         };
         recorder=field("录音程序","voiceRecorder",c.recorder,true);
         device=field("ALSA 输入设备","voiceDevice",c.recordDevice,false);
+        auto *chooseDevice=new QPushButton("列出本地 ALSA 设备");
+        chooseDevice->setObjectName("voiceChooseDevice");
+        pickers.append(chooseDevice);
+        form->addRow(QString(),chooseDevice);
+        connect(chooseDevice,&QPushButton::clicked,this,[=]{
+            VoiceDeviceDialog picker(recorder->text().trimmed(),this);
+            if (picker.exec()==QDialog::Accepted && !picker.selectedDevice().isEmpty())
+                device->setText(picker.selectedDevice());
+        });
         device->setToolTip("默认 default；使用 arecord -L 查看这台 Linux 主机的可用设备名。");
         recognizer=field("Whisper 程序","voiceRecognizer",c.recognizer,true);
         model=field("本地 Whisper 模型","voiceModel",c.model,true);

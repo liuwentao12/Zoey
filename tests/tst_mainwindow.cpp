@@ -32,6 +32,35 @@ class MainWindowTest : public QObject
     QTemporaryDir settingsDir;
 
 private slots:
+    void voiceDevicePicker()
+    {
+        QTemporaryDir tools;
+        QVERIFY(tools.isValid());
+        QFile script(tools.filePath("list"));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        script.write("#!/bin/sh\n[ \"$1\" = -L ] || exit 7\nprintf 'default\\n    Default device\\nplughw:CARD=fixture,DEV=0\\n    Fixture mic\\n'\n");
+        script.close();
+        QVERIFY(script.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
+        zoey::ui::VoiceDeviceDialog dialog(script.fileName());
+        dialog.show();
+        auto *list=dialog.findChild<QListWidget *>("voiceDeviceList");
+        auto *status=dialog.findChild<QLabel *>("voiceDeviceListStatus");
+        auto *use=dialog.findChild<QPushButton *>("voiceDeviceUse");
+        QVERIFY(list && status && use);
+        QTRY_COMPARE_WITH_TIMEOUT(list->count(),2,5000);
+        QVERIFY(!use->isEnabled());
+        list->setCurrentRow(1);
+        QVERIFY(use->isEnabled());
+        use->click();
+        QCOMPARE(dialog.result(),int(QDialog::Accepted));
+        QCOMPARE(dialog.selectedDevice(),QString("plughw:CARD=fixture,DEV=0"));
+        zoey::ui::VoiceDeviceDialog missing("/no/recorder");
+        missing.show();
+        auto *error=missing.findChild<QLabel *>("voiceDeviceListStatus");
+        QVERIFY(error);
+        QTRY_VERIFY_WITH_TIMEOUT(error->text().contains("无法"),5000);
+    }
+
     void localVoiceSetupTest()
     {
         QTemporaryDir tools;
