@@ -39,6 +39,8 @@ public:
     const VoiceConfig &config() const { return m_config; }
     bool configure(const VoiceConfig &config);
     void record();
+    void testMicrophone();
+    bool microphoneTestActive() const { return m_mode==Mode::Recording && m_microphoneOnly; }
     // An explicitly targeted capture never delivers its transcript to another page.
     void recordFor(QObject *owner);
     QObject *owner() const { return m_owner.data(); }
@@ -52,6 +54,7 @@ signals:
     void transcriptReadyFor(QObject *owner,const QString &text);
 
 private:
+    void startRecording(QObject *owner,bool microphoneOnly);
     void launch(Mode mode,const QString &program,const QStringList &args,int timeout);
     void drain();
     QString stageName() const;
@@ -72,6 +75,7 @@ private:
     QString m_interruption;
     QByteArray m_pcm, m_speech;
     bool m_stopping=false;
+    bool m_microphoneOnly=false;
     bool m_targeted=false;
     QPointer<QObject> m_owner;
     QMetaObject::Connection m_ownerDestroyed;

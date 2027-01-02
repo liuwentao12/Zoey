@@ -116,6 +116,39 @@ private slots:
         QCOMPARE(noTranscript.count(),0);
     }
 
+    void microphoneOnly() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        VoiceConfig c;
+        c.model="/no/voice/model";
+        c.recognizer="/no/recognizer";
+        c.recorder=executable(dir.filePath("record"),"dd if=/dev/zero bs=16000 count=2 2>/dev/null\nprintf '\\000\\100'\n");
+        VoiceService voice(c);
+        QSignalSpy transcript(&voice,&VoiceService::transcriptReady);
+        QSignalSpy directed(&voice,&VoiceService::transcriptReadyFor);
+        voice.testMicrophone();
+        QTRY_COMPARE_WITH_TIMEOUT(voice.mode(),VoiceService::Mode::Idle,5000);
+        QVERIFY(voice.status().contains("麦克风测试完成"));
+        QVERIFY(voice.diagnostics().contains("峰值：50%"));
+        QCOMPARE(transcript.count(),0);
+        QCOMPARE(directed.count(),0);
+        c.recorder=executable(dir.filePath("silent"),"dd if=/dev/zero bs=16000 count=2 2>/dev/null\n");
+        QVERIFY(voice.configure(c));
+        voice.testMicrophone();
+        QTRY_COMPARE_WITH_TIMEOUT(voice.mode(),VoiceService::Mode::Idle,5000);
+        QVERIFY(voice.status().contains("全零"));
+        QVERIFY(voice.diagnostics().contains("峰值：0%"));
+        c.recorder=executable(dir.filePath("short"),"printf '\\000\\100'\n");
+        QVERIFY(voice.configure(c));
+        voice.testMicrophone();
+        QTRY_COMPARE_WITH_TIMEOUT(voice.mode(),VoiceService::Mode::Idle,5000);
+        QVERIFY(voice.status().contains("过短"));
+        QCOMPARE(transcript.count(),0);
+        // Ordinary record still requires a model; probe must not weaken that gate.
+        voice.record();
+        QVERIFY(voice.status().contains("模型"));
+    }
+
     void stageDiagnostics() {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());

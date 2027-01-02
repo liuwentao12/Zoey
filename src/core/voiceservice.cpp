@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QSettings>
+#include <QtEndian>
 
 namespace zoey {
 namespace {
@@ -130,26 +131,39 @@ void VoiceService::record()
 
 void VoiceService::recordFor(QObject *owner)
 {
+    startRecording(owner,false);
+}
+
+void VoiceService::testMicrophone()
+{
+    startRecording(nullptr,true);
+}
+
+void VoiceService::startRecording(QObject *owner,bool microphoneOnly)
+{
     if (m_mode!=Mode::Idle) return;
+    m_microphoneOnly=microphoneOnly;
     m_diagnostics.clear();
     m_targeted=owner!=nullptr;
     m_owner=owner;
     if (owner) m_ownerDestroyed=connect(owner,&QObject::destroyed,this,[this]{ cancel(); });
     const QFileInfo model(m_config.model);
-    if (!model.isFile() || !model.isReadable()) {
+    if (!microphoneOnly && (!model.isFile() || !model.isReadable())) {
         finish("未配置本地 Whisper 模型，请打开语音设置或设置 ZOEY_WHISPER_MODEL。");
         return;
     }
     const auto exe=program(m_config.recorder);
-    if (exe.isEmpty() || program(m_config.recognizer).isEmpty()) {
-        finish("缺少 arecord 或 whisper-cli，请检查本地语音依赖。");
+    if (exe.isEmpty() || (!microphoneOnly && program(m_config.recognizer).isEmpty())) {
+        finish(microphoneOnly ? "缺少录音程序，请检查 arecord。" : "缺少 arecord 或 whisper-cli，请检查本地语音依赖。");
         return;
     }
-    m_temp=std::make_unique<QTemporaryDir>();
-    if (!m_temp->isValid()) { finish("无法创建临时录音目录。"); return; }
+    if (!microphoneOnly) {
+        m_temp=std::make_unique<QTemporaryDir>();
+        if (!m_temp->isValid()) { finish("无法创建临时录音目录。"); return; }
+    }
     m_pcm.clear();
     m_stopping=false;
-    m_status="录音中 · 最长 15 秒，再点一次停止。";
+    m_status=microphoneOnly ? "麦克风测试中 · 最长 15 秒，再点一次停止。" : "录音中 · 最长 15 秒，再点一次停止。";
     launch(Mode::Recording,exe,{"-D",m_config.recordDevice.isEmpty()?QString("default"):m_config.recordDevice,"-q","-t","raw","-f","S16_LE","-r","16000","-c","1","-d","15"},17000);
 }
 
@@ -270,6 +284,19 @@ void VoiceService::processFinished(int code,QProcess::ExitStatus exitStatus)
         (exitStatus==QProcess::NormalExit ? "退出码："+QString::number(code) : QString("进程异常退出")));
     if (m_mode==Mode::Recording) {
         if (!ok && !m_stopping) { finish("录音失败，请检查麦克风及 ALSA 默认设备。"); return; }
+        if (m_microphoneOnly) {
+            const auto size=m_pcm.size() & ~1;
+            if (size<MinPcmBytes) { finish("采样过短，请重新测试麦克风。"); return; }
+            int peak=0;
+            for (int i=0;i<size;i+=2) {
+                const auto sample=qFromLittleEndian<qint16>(m_pcm.constData()+i);
+                peak=qMax(peak,qAbs(int(sample)));
+            }
+            m_diagnostics << "峰值："+(peak>0 && peak*100<32768 ? QString("<1%") : QString::number(peak*100/32768)+"%");
+            if (peak==0) finish("麦克风测试完成 · 数字采样全零，请检查输入设备或静音。");
+            else finish("麦克风测试完成 · 已收到非零数字采样，不代表语音清晰。");
+            return;
+        }
         recognize();
     } else if (m_mode==Mode::Recognizing) {
         if (!ok) { finish("本地语音识别失败，请检查模型和 whisper-cli。"); return; }
@@ -303,6 +330,7 @@ void VoiceService::finish(QString status)
     m_speech.clear();
     m_temp.reset();
     m_stopping=false;
+    m_microphoneOnly=false;
     m_interruption.clear();
     m_status=status;
     emit changed();
