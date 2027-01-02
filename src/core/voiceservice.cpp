@@ -71,6 +71,7 @@ bool VoiceService::configure(const VoiceConfig &config)
 {
     if (m_mode!=Mode::Idle || m_process.state()!=QProcess::NotRunning) return false;
     m_config=config;
+    m_diagnostics.clear();
     m_status="语音配置已应用 · 请录音或朗读验收。";
     emit changed();
     return true;
@@ -93,8 +94,10 @@ VoiceService::VoiceService(const VoiceConfig &config,QObject *parent)
         }
     });
     connect(&m_process,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error) {
-        if (error==QProcess::FailedToStart)
+        if (error==QProcess::FailedToStart) {
+            noteStage(m_interruption.isEmpty() ? "无法启动进程" : m_interruption);
             finish(m_interruption.isEmpty() ? "无法启动本地语音程序，请检查安装和权限。" : m_interruption);
+        }
     });
     connect(&m_process,QOverload<int,QProcess::ExitStatus>::of(&QProcess::finished),
         this,&VoiceService::processFinished);
@@ -114,6 +117,7 @@ VoiceService::~VoiceService()
 void VoiceService::launch(Mode mode,const QString &exe,const QStringList &args,int timeout)
 {
     m_mode=mode;
+    m_stageClock.start();
     m_timeout.start(timeout);
     m_process.start(exe,args);
     emit changed();
@@ -127,6 +131,7 @@ void VoiceService::record()
 void VoiceService::recordFor(QObject *owner)
 {
     if (m_mode!=Mode::Idle) return;
+    m_diagnostics.clear();
     m_targeted=owner!=nullptr;
     m_owner=owner;
     if (owner) m_ownerDestroyed=connect(owner,&QObject::destroyed,this,[this]{ cancel(); });
@@ -203,6 +208,7 @@ void VoiceService::recognize()
 void VoiceService::speak(const QString &text)
 {
     if (m_mode!=Mode::Idle) return;
+    m_diagnostics.clear();
     const auto payload=text.trimmed().toUtf8();
     if (payload.isEmpty() || payload.size()>MaxTextBytes) {
         finish("回复为空或太长，无法朗读。");
@@ -228,13 +234,40 @@ void VoiceService::interrupt(const QString &status)
     else finish(status);
 }
 
+QString VoiceService::stageName() const
+{
+    switch (m_mode) {
+    case Mode::Recording: return "录音";
+    case Mode::Recognizing: return "识别";
+    case Mode::Speaking: return "朗读";
+    default: return {};
+    }
+}
+
+void VoiceService::noteStage(const QString &outcome)
+{
+    const auto stage=stageName();
+    if (stage.isEmpty() || !m_stageClock.isValid()) return;
+    // Process wall duration includes startup and shutdown; PCM duration is independent.
+    m_diagnostics << stage+"耗时："+QString::number(m_stageClock.elapsed())+" ms";
+    if (m_mode==Mode::Recording)
+        m_diagnostics << "采样音频："+QString::number(qint64(m_pcm.size() & ~1)*1000/(SampleRate*2))+" ms";
+    m_diagnostics << stage+outcome;
+    m_stageClock.invalidate();
+}
+
 void VoiceService::processFinished(int code,QProcess::ExitStatus exitStatus)
 {
     m_timeout.stop();
     drain();
     if (m_mode==Mode::Idle) return;
-    if (!m_interruption.isEmpty()) { finish(m_interruption); return; }
+    if (!m_interruption.isEmpty()) {
+        noteStage("中断："+m_interruption);
+        finish(m_interruption); return;
+    }
     const bool ok=exitStatus==QProcess::NormalExit && code==0;
+    noteStage(m_mode==Mode::Recording && m_stopping ? "用户停止" :
+        (exitStatus==QProcess::NormalExit ? "退出码："+QString::number(code) : QString("进程异常退出")));
     if (m_mode==Mode::Recording) {
         if (!ok && !m_stopping) { finish("录音失败，请检查麦克风及 ALSA 默认设备。"); return; }
         recognize();
@@ -261,6 +294,7 @@ void VoiceService::processFinished(int code,QProcess::ExitStatus exitStatus)
 void VoiceService::finish(QString status)
 {
     m_timeout.stop();
+    m_stageClock.invalidate();
     disconnect(m_ownerDestroyed);
     m_owner.clear();
     m_targeted=false;

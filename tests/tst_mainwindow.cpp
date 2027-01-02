@@ -60,6 +60,8 @@ private slots:
         auto *cancel=dialog.findChild<QPushButton *>("voiceTestCancel");
         auto *result=dialog.findChild<QLabel *>("voiceTestTranscript");
         auto *status=dialog.findChild<QLabel *>("voiceTestStatus");
+        auto *diagnostics=dialog.findChild<QLabel *>("voiceTestDiagnostics");
+        QVERIFY(diagnostics);
         auto *modelEdit=dialog.findChild<QLineEdit *>("voiceModel");
         auto *recorderEdit=dialog.findChild<QLineEdit *>("voiceRecorder");
         auto *save=dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
@@ -71,8 +73,11 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(result->text().contains("测试文字"),5000);
         QVERIFY(save->isEnabled());
         QVERIFY(status->text().contains("识别完成"));
+        QVERIFY(diagnostics->text().contains("采样音频：1000 ms"));
+        QVERIFY(diagnostics->text().contains("识别退出码：0"));
         modelEdit->setText("/no/such/model");
         QVERIFY(!result->text().contains("测试文字"));
+        QVERIFY(diagnostics->text().isEmpty());
         record->click();
         QVERIFY(status->text().contains("模型"));
         play->click(); // independent of Whisper or LLM

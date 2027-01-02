@@ -116,6 +116,38 @@ private slots:
         QCOMPARE(noTranscript.count(),0);
     }
 
+    void stageDiagnostics() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        VoiceConfig c;
+        c.model=dir.filePath("model.bin");
+        QFile f(c.model);
+        QVERIFY(f.open(QIODevice::WriteOnly)); f.write("fixture"); f.close();
+        c.recorder=executable(dir.filePath("record"),"dd if=/dev/zero bs=16000 count=2 2>/dev/null\n");
+        c.recognizer=executable(dir.filePath("asr"),"exit 7\n");
+        c.synthesizer=executable(dir.filePath("tts"),"cat >/dev/null\n");
+        VoiceService voice(c);
+        QVERIFY(voice.diagnostics().isEmpty());
+        voice.record();
+        QTRY_COMPARE_WITH_TIMEOUT(voice.mode(),VoiceService::Mode::Idle,5000);
+        QVERIFY(voice.diagnostics().contains("采样音频：1000 ms"));
+        QVERIFY(voice.diagnostics().contains("识别耗时："));
+        QVERIFY(voice.diagnostics().contains("识别退出码：7"));
+        voice.speak("本地测试");
+        QTRY_COMPARE_WITH_TIMEOUT(voice.mode(),VoiceService::Mode::Idle,5000);
+        QVERIFY(voice.diagnostics().contains("朗读耗时："));
+        QVERIFY(voice.diagnostics().contains("朗读退出码：0"));
+        QVERIFY(!voice.diagnostics().contains("采样音频"));
+        QVERIFY(!voice.diagnostics().contains("本地测试"));
+        c.recorder=executable(dir.filePath("bad-record"),"exit 9\n");
+        QVERIFY(voice.configure(c));
+        QVERIFY(voice.diagnostics().isEmpty());
+        voice.record();
+        QTRY_COMPARE_WITH_TIMEOUT(voice.mode(),VoiceService::Mode::Idle,5000);
+        QVERIFY(voice.diagnostics().contains("录音退出码：9"));
+        QVERIFY(!voice.diagnostics().contains("识别耗时"));
+    }
+
     void missingModel() {
         VoiceConfig c;
         c.model="/no/such/zoey/model.bin";
